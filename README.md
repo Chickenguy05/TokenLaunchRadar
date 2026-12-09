@@ -34,7 +34,7 @@ The evidence trail exposes the original snapshot record, documented product scop
 
 Captured directly in offline Chrome at 1440 × 900 after this revision. Source: [CLI](main.ts), [dashboard](dashboard/app.js), [artifact verifier](src/artifacts.ts).
 
-![Ranked board with snapshot and source coverage](screenshots/1-board.png)
+![Ranked board with value intervals and peer support](screenshots/1-board.png)
 ![Protocol detail with valuation and public research plan](screenshots/2-detail.png)
 ![Filtered protocols under the review budget and rank spread limits](screenshots/3-filtered.png)
 
@@ -44,7 +44,7 @@ node scripts/browser-check.mjs .work/preview --capture
 node scripts/evidence-check.mjs .work/baseline-d516c83/output
 ```
 
-Capture uses an unmodified Chrome viewport at 1440 × 900. The baseline tooling can regenerate its input from commit `d516c83` in a separate checkout using the same kit. See [Experiments](EXPERIMENTS.md), [Data audit](DATA_AUDIT.md), [Validation](VALIDATION.md) and [Local review](FINAL_REPORT.md).
+Capture uses an unmodified Chrome viewport at 1440 × 900. The baseline tooling can regenerate its input from commit `d516c83` in a separate checkout using the same kit. See [Experiments](EXPERIMENTS.md) and [current validation results](UPGRADE_REPORT.md). The earlier project notes remain in the Git history.
 
 ## Outputs
 

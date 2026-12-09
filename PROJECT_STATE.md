@@ -6,4 +6,6 @@ The dossier for entry `01a2595c-9326-73c9-8214-4b215601c616` was verified and co
 
 The combined candidate improves the board and decision panel. Three alternative estimators were rejected on the frozen splits. All 26 tests, three final captures, online-request blocking, the 176-detail browser check, and two permission-restricted reproducibility runs passed. See UPGRADE_REPORT.md for evidence and the candidate hash.
 
-Next, verify intake and prepare the form from the tested commit. This build was recorded in a Codex chat that also contains unrelated work. The current kit requires the whole native build session and its redaction mechanism does not remove unrelated turns from the upload. The authorization covers competition sessions only, so the mixed transcript cannot be attached. Retain it locally. The owner performs the final submission.
+The upgrade was pushed as `61f8920` on `token-radar-01-evidence`. The release keeps the tested implementation and captures and archives superseded development notes. The README and UPGRADE_REPORT.md document the current build.
+
+The original mixed session exceeds the kit's upload cap. The archived build sessions are original recordings. Their bundle declares the omitted over-cap session and passed the release worktree preflight. The owner performs the final signature and submission.
