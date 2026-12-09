@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { buildDossier } from '../vendor/makefun-board.ts';
+import { verifyArtifacts } from '../src/artifacts.ts';
 import '../src/evidence.js';
 import '../dashboard/eligibility.js';
 import '../dashboard/valuation.js';
@@ -22,6 +23,7 @@ const trees = runs.map(({output}) => walk(output).map(({name,path})=>[name,hash(
 assert.deepEqual(trees[0],trees[1], 'Two sandboxed runs must emit byte-identical trees');
 
 const dest = runs[0].output;
+for (const run of runs) assert.equal(verifyArtifacts(run.output).mode, 'submission');
 const from = file => readFileSync(join(dest,file));
 const boardFile = from('board.json');
 assert.ok(boardFile.length <= 8*1024*1024);

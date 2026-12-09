@@ -3,5 +3,5 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=22.18" },
-  "scripts": { "test": "node --test tests/radar.test.ts" }
+  "scripts": { "test": "node --test tests/radar.test.ts tests/build.test.ts", "build": "node main.ts", "verify:artifacts": "node scripts/artifact-check.mjs" }
 }

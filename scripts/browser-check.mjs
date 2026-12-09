@@ -63,7 +63,7 @@ try {
       if (await evaluate(expression)) return;
       await delay(35);
     }
-    throw new Error('Timed out: ' + expression);
+    throw new Error('Timed out: ' + expression + '\nPage: ' + await content('main') + '\nErrors: ' + JSON.stringify(errors));
   }
   const element = css => 'document.querySelector(' + JSON.stringify(css) + ')';
   const content = css => evaluate(element(css) + '?.textContent');
@@ -107,6 +107,13 @@ try {
   assert.equal(await content('h1'), detail.name);
   assert.ok((await content('.stats')).includes(usd.format(detail.implied_value_usd)));
   assert.equal(await evaluate('document.querySelectorAll(".plan li").length'), detail.farm_steps.length);
+  await hit('details summary');
+  assert.match(await content('details'), /Evidence trail/);
+  assert.match(await content('details'), /Campaign|campaign/);
+  const sourceRecord = JSON.parse(await content('details pre'));
+  assert.equal(sourceRecord.slug, detail.slug);
+  assert.equal(sourceRecord.tvl_usd, detail.tvl_usd);
+  await hit('details summary');
   if (capture) await screenshot('2-detail.png');
 
   await route('board', '#q');
@@ -144,6 +151,15 @@ try {
   await hit('[data-compare="' + rows[1].slug + '"]');
   await route('compare', '.detail-grid');
   assert.match(await content('main'), /No reversal|order reverses/);
+  assert.match(await content('#pair-results'), /Insufficient assumptions/);
+  await change('[data-pair=allocation]', '0');
+  await change('[data-pair=share]', '50');
+  assert.ok((await content('#pair-results')).includes(usd.format(-rows[0].plan.reviewMinutes / 60 * 20)));
+  await change('[data-pair=allocation]', '10');
+  await change('[data-pair=share]', '1');
+  assert.ok((await content('#pair-results')).includes(usd.format(rows[0].implied_value_usd * .1 * .01)));
+  await hit('[data-action=pair-reset]');
+  assert.match(await content('#pair-results'), /Insufficient assumptions/);
   await route('audit', '#audit-q');
   await change('#audit-q', 'wbtc');
   assert.match(await content('#audit-results'), /Wrapped asset/);
@@ -162,6 +178,7 @@ try {
   assert.match(await content('#scenario-results'), /Insufficient assumptions/);
   await change('[data-input=allocation]', '10');
   await change('[data-input=share]', '.01');
+  assert.match(await content('#scenario-results'), /Valuation sensitivity/);
   await route('board', '#q');
   await change('#board-order', 'scenario');
   assert.equal(await evaluate(element('tbody tr') + '.dataset.row'), detail.slug);
@@ -198,11 +215,19 @@ try {
   await open(pathToFileURL(join(wrong, 'dashboard/index.html')).href);
   await waitFor('document.querySelector("#verification")?.textContent==="Verification failed"');
   assert.match(await content('main'), new RegExp(detail.slug));
+  // Projection-only numeric checks used to miss edited product material.
+  parsed.expected.board[0][2]--;
+  writeFileSync(join(wrong, 'data.js'), 'globalThis.RADAR_INPUT = ' + JSON.stringify(parsed) + ';\n');
+  const productSource = readFileSync(join(output, 'evidence.js'), 'utf8');
+  writeFileSync(join(wrong, 'evidence.js'), productSource + '\nglobalThis.RadarSources[' + JSON.stringify(detail.slug) + '].url += "changed";\n');
+  await open(pathToFileURL(join(wrong, 'dashboard/index.html')).href + '?source-tamper');
+  await waitFor('document.querySelector("#verification")?.textContent==="Verification failed"');
+  assert.match(await content('main'), /Content|evidence/);
   assert.deepEqual(errors, []);
   assert.deepEqual(remote, []);
   console.log(JSON.stringify({ browser: 'Chrome DevTools Protocol', fileOffline: true, remote, errors, viewport: [1440, 900],
     mobile: [390, 844], visited, testedKeyboard: true, tamper: { slug: detail.slug, deltaUsd: 1, rejected: true },
-    filtered, crosschecks }, null, 2));
+    comparedSharedAssumptions: true, checkedEvidenceTrail: true, sourceTamperRejected: true, filtered, crosschecks }, null, 2));
 } finally {
   outbound.end();
   browser.kill();
