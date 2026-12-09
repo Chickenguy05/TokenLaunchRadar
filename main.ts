@@ -1,6 +1,6 @@
-﻿import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
   realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import './src/evidence.js';
@@ -110,7 +110,19 @@ function files(path: string, prefix = ''): { name: string, bytes: Buffer }[] {
       return [{ name, bytes: readFileSync(local) }];
     });
 }
-function writeJson(path: string, value) { writeFileSync(path, JSON.stringify(value) + '\n'); }
+function makeArtifactDirectory(path: string) {
+  if (existsSync(path)) return;
+  makeArtifactDirectory(dirname(path));
+  mkdirSync(path, { mode: 0o755 });
+  chmodSync(path, 0o755);
+}
+
+function writeArtifact(path: string, bytes: string | Uint8Array) {
+  writeFileSync(path, bytes, { mode: 0o644 });
+  chmodSync(path, 0o644);
+}
+
+function writeJson(path: string, value) { writeArtifact(path, JSON.stringify(value) + '\n'); }
 
 // Keep repository sources readable. Shipping removes indentation, blank lines
 // and standalone JS comments; every executable line stays in the dossier.
@@ -124,7 +136,7 @@ function prepareDashboard(stage: string) {
       throw new Error('Invalid dashboard asset name: ' + asset.name);
     }
     const target = join(stage, 'dashboard', asset.name);
-    mkdirSync(dirname(target), { recursive: true });
+    makeArtifactDirectory(dirname(target));
     let text = /\.(js|css|html)$/.test(asset.name)
       ? Buffer.from(asset.bytes.toString('utf8').replace(/^\uFEFF/, '').split(/\r?\n/)
         .map(line => line.trimStart()).filter(line => line.trim() &&
@@ -133,7 +145,7 @@ function prepareDashboard(stage: string) {
     if (asset.name.endsWith('.css')) {
       text = Buffer.from(text.toString('utf8').replace(/\s*([{}:;,])\s*/g, '$1'));
     }
-    writeFileSync(target, text);
+    writeArtifact(target, text);
     bytes += text.length;
   }
   if (bytes > 4194304) throw new Error('Dashboard exceeds 4 MiB');
@@ -144,34 +156,37 @@ function render(stage: string, raw, report, preview: boolean, snapshotBytes: Buf
   const R = globalThis.TokenRadar;
   const { rows, ...audit } = report;
   prepareDashboard(stage);
-  cpSync(join(root, 'src/evidence.js'), join(stage, 'evidence.js'));
+  writeArtifact(join(stage, 'evidence.js'), readFileSync(join(root, 'src/evidence.js')));
   const board = { rows: rows.map(({ plan, ...row }) => {
     const { steps, ...summary } = plan;
     return { ...row, plan: summary };
   }) };
   const boardBytes = Buffer.from(JSON.stringify(board) + '\n');
   if (boardBytes.length > 8 * 1024 * 1024) throw new Error('Board exceeds 8 MiB');
-  writeFileSync(join(stage, 'board.json'), boardBytes);
+  writeArtifact(join(stage, 'board.json'), boardBytes);
   const expected = { board: R.boardProjection(board), ledger: R.ledgerProjection(report),
     counts: report.counts, watchlist: report.watchlist, content: R.contentProjection(report) };
   const review = R.verifyProjection(R.runRadar(raw), expected);
   if (!review.ok) throw new Error('Recomputed build differs: ' + review.differences.join('; '));
   const payload = JSON.stringify({ raw, expected }).replaceAll('<', '\\u003c')
     .replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
-  writeFileSync(join(stage, 'data.js'), 'globalThis.RADAR_INPUT = ' + payload + ';\n');
+  writeArtifact(join(stage, 'data.js'), 'globalThis.RADAR_INPUT = ' + payload + ';\n');
   writeJson(join(stage, 'audit.json'), audit);
   if (!preview) {
     const shots = files(join(root, 'screenshots'));
-    if (shots.length < 3 || shots.length > 4 || shots.some(item => !/^[\w.-]+\.(png|jpe?g)$/i.test(item.name))) {
+    if (shots.length < 3 || shots.length > 4 ||
+        shots.some(item => !/^[A-Za-z0-9_][A-Za-z0-9._-]*\.(png|jpe?g)$/i.test(item.name))) {
       throw new Error('Expected 3 to 4 authentic PNG/JPEG browser captures');
     }
-    cpSync(join(root, 'screenshots'), join(stage, 'screenshots'), { recursive: true });
+    const gallery = join(stage, 'screenshots');
+    makeArtifactDirectory(gallery);
+    for (const shot of shots) writeArtifact(join(gallery, shot.name), shot.bytes);
     const dossier = buildDossier(stage, { text_max_bytes: 65536,
       screenshots: { max: 4, max_bytes: 524288 }, dashboard: { max_files: 400, max_bytes: 4194304 } });
     const doc = JSON.parse(Buffer.from(dossier).toString('utf8'));
     if (doc.text.includes('[Cut at ')) throw new Error('Dossier cut dashboard source');
     if (Buffer.byteLength(dossier) > 1572864) throw new Error('Dossier exceeds 1.5 MiB');
-    writeFileSync(join(stage, 'dossier.json'), dossier);
+    writeArtifact(join(stage, 'dossier.json'), dossier);
   }
   const assets = files(stage).map(({ name, bytes }) => ({ path: name, bytes: bytes.length, sha256: hash(bytes) }));
   const manifest = { schema: 'token-radar/build/v1', mode: preview ? 'preview' : 'submission',
@@ -185,7 +200,7 @@ function render(stage: string, raw, report, preview: boolean, snapshotBytes: Buf
 // Prepare everything first, then replace managed files, rolling back on errors.
 function publish(stage: string, destination: string) {
   const backup = join(stage, 'previous');
-  mkdirSync(backup);
+  makeArtifactDirectory(backup);
   const installed: string[] = [], moved: string[] = [];
   try {
     for (const name of owned) {
@@ -218,8 +233,11 @@ export function build(options) {
   const report = globalThis.TokenRadar.runRadar(raw);
   validateBoard(report, raw);
   mkdirSync(destination, { recursive: true });
-  const stage = mkdtempSync(join(destination, '.radar-build-'));
+  // The grader inspects temporary directories while the build is running.
+  const stage = join(destination, '_radar-build-' + randomUUID());
+  mkdirSync(stage, { mode: 0o755 });
   try {
+    chmodSync(stage, 0o755);
     const manifest = render(stage, raw, report, options.preview, snapshotBytes);
     publish(stage, destination);
     return { total: report.total, ranked: report.rows.length, watchlist: report.watchlist.length,

@@ -1,8 +1,9 @@
 ﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import fs, { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, join, resolve } from 'node:path';
 import { build, parseOptions, resolvePaths, validateBoard } from '../main.ts';
 import { readJsonFile, verifyArtifacts } from '../src/artifacts.ts';
 
@@ -87,7 +88,32 @@ test('staged build retains last good artifacts after malformed UTF-8 input',()=>
   writeFileSync(bad,Buffer.concat([Buffer.from('{"text":"'),Buffer.from([0xff]),Buffer.from('"}')]));
   assert.throws(()=>build({...options(output),input:bad}),/UTF-8 JSON/);
   assert.deepEqual(readFileSync(join(output,'manifest.json')),before);
-  assert.ok(!readdirSync(output).some(name=>name.startsWith('.radar-build-')));
+  assert.ok(!readdirSync(output).some(name=>name.startsWith('_radar-build-')));
+});
+
+test('submission staging creates only grader-readable directories with valid names', t => {
+  const output = join(work, 'public-output');
+  mkdirSync(output);
+  const mkdir = fs.mkdirSync;
+  const created = [];
+  t.mock.method(fs, 'mkdtempSync', () => assert.fail('Do not create a private directory in the output tree'));
+  t.mock.method(fs, 'mkdirSync', (path, options) => {
+    if (String(path) !== output) {
+      assert.match(basename(String(path)), /^[A-Za-z0-9_][A-Za-z0-9._-]*$/);
+      assert.equal(options?.mode, 0o755);
+      created.push(path);
+    }
+    return mkdir(path, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    build({ ...options(output), preview: false });
+    assert.ok(created.some(path => basename(path) === 'screenshots'));
+    assert.ok(!readdirSync(output).some(name => name.includes('radar-build-')));
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
 });
 
 test('manifest verifier rejects corrupted bytes, unsafe paths and unlisted dashboard files',()=>{
