@@ -1,0 +1,7 @@
+{
+  "name": "token-launch-radar",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": { "test": "node --test tests/radar.test.ts" }
+}

@@ -1,0 +1,7 @@
+.work/
+out/
+release/
+*.tar.gz
+*.bundle
+node_modules/
+.env*
