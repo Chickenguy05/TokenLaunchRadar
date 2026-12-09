@@ -72,8 +72,8 @@
       <small>${esc(r.category)}${r.watch ? ' · Watchlist' : ''}${r.flags.includes('Watchlist conflict') ? ' · Conflict' : ''}</small></td>
       <td>${compact(r.tvl_usd)}</td><td>${r.change_7d == null ? '—' : r.change_7d.toFixed(2)+'%'}</td>
       <td>${r.tracking_days == null ? '—' : r.tracking_days+' d'}</td><td class="value">${compact(r.value)}
-      ${filters.sort === 'scenario' ? '<small>Scenario '+money(sorters.scenario(r))+'</small>' : ''}</td>
-      <td>${band(r)}<small>${esc(r.confidence)} peer support</small></td><td>${badge(r.plan.decision)}
+      <small>${filters.sort === 'scenario' ? money(sorters.scenario(r))+' net' : compact(r.low)+'–'+compact(r.high)}</small></td>
+      <td>${band(r)}<small>${r.confidence} peer support</small></td><td>${badge(r.plan.decision)}
       <small>${r.plan.reviewMinutes} min · ${money(budget(r))} time</small></td><td><div class="tools">
       <button data-save="${esc(r.slug)}" aria-label="Save ${esc(r.name)}" aria-pressed="${saved.has(r.slug)}">${saved.has(r.slug) ? '★' : '☆'}</button>
       <input type="checkbox" data-compare="${esc(r.slug)}" aria-label="Compare ${esc(r.name)}"${check(selected.has(r.slug))}
@@ -94,43 +94,46 @@
     document.querySelector('[data-action=next]')?.toggleAttribute('disabled',filters.page >= pages);
   }
   function board() {
-    main.innerHTML = `<section class="intro"><div><small class="eyebrow">DEFILLAMA SNAPSHOT · ${data.date}</small>
-      <h1>Token launch rankings</h1><p>Conditional market-cap proxy · Read-only research</p></div><a href="#method">Inspect evidence →</a></section>
-      <div class="stats">${stat('Snapshot reconciled',data.total,data.rows.length+' ranked · complete ledger')}
-      ${stat('Watchlist coverage','40 / 40',data.rows.filter(r=>r.flags.includes('Watchlist conflict')).length+' scope conflicts')}
-      ${stat('Nested held-out error',data.validation.selected.med.toFixed(2)+'× median','P80 '+data.validation.selected.p80.toFixed(2)+'×')}
-      ${stat('Source coverage',data.evidence.rankedReviewed+' / '+data.rows.length,'ranked rows with reviewed material')}</div>
+    const v = data.validation, peers = data.rows.slice(0,10).filter(r=>r.confidence === 'Low').length;
+    main.innerHTML = `<section class="intro"><div><small class="eyebrow">DEFILLAMA · ${data.date}</small>
+      <h1>Token launch rankings</h1><p>Market cap if issued · Read-only research</p></div><a href="#audit">${data.total} records reconciled →</a></section>
+      <p class="proof"><b>${data.watchlist.length}/${data.watchlist.length} watchlist</b>
+      <a href="#method">${v.selected.med.toFixed(2)}× vs ${v.metrics[0].med.toFixed(2)}× median error</a>
+      <span>${v.n} held-out peers · ${v.selected.p80.toFixed(2)}× P80</span><b>${peers}/10 top ranks have weak support</b></p>
       <section class="panel board" aria-label="Protocol filters and ranks">${toolbar()}<div id="results"></div></section>`;
     results();
   }
   function evidencePanel(r) {
     const e = evidence.get(r.slug);
-    return `<details class="panel inset"><summary>Evidence trail · ${esc(e.origin)}</summary>
-      <p>${esc(e.basis)}. Family: ${esc(e.family)}.</p><p>${esc(r.reason)}</p>
-      <p>Missing: ${esc(e.gaps.join(', ') || 'none of the tracked fields')}.</p>
-      <p class="source">${esc(e.source?.url ?? 'No reviewed primary source on file')}</p>
-      <p>${esc(e.campaign)}</p><p>Source review date: 2026-12-09; snapshot date: ${data.date}. Product material may postdate the snapshot.</p>
+    return `<details class="panel inset"><summary>Evidence trail</summary>
+      <p>${esc(e.basis)} · ${esc(e.family)}</p>
+      <p>Gaps: ${esc(e.gaps.join(', ') || 'None')}. ${esc(e.campaign)}</p>
+      <p class="source">${esc(e.source?.url ?? 'Primary source unverified')} · Reviewed 2026-12-09</p>
       <pre>${esc(JSON.stringify(rawRows.get(r.slug),null,2))}</pre></details>`;
   }
   let rawRows;
   function detail(r) {
-    const t = r.terms;
+    const t = r.terms, plan = r.plan;
+    const review = P.scenarioValue(r.value,P.scenarioDefaults(plan.reviewMinutes),plan.decision);
     main.innerHTML = `<a href="#board">← Rankings</a><section class="intro"><div><small class="eyebrow">RANK ${r.rank} · ${esc(r.category)}</small>
       <h1>${esc(r.name)}</h1><p>${esc(r.reason)}</p></div>${badge(r.plan.decision)}</section><div class="stats">
       ${stat('Sealed TVL',compact(r.tvl_usd),r.tracking_days == null ? 'Tracking date unknown' : r.tracking_days+' days tracked')}
       ${stat('Value if issued',money(r.value),'80% band '+compact(r.low)+'–'+compact(r.high))}
-      ${stat('Rank stability',band(r),pct(r.rankBand.top10)+' top-10 resamples')}
-      ${stat('Read-only review',r.plan.reviewMinutes+' min',money(budget(r))+' time · $0 cash')}</div>
+      ${stat('Rank stability',band(r),r.confidence+' support · '+pct(r.rankBand.top10)+' top-10 refits')}
+      ${stat('Read-only review',plan.reviewMinutes+' min',money(review.cost)+' time · $0 cash')}</div>
+      <section class="panel inset"><h2>Decision before any deposit</h2><p>${esc(plan.stop)}
+      Zero reward costs <b>${money(review.cost)}</b> in time. At this cap, break-even allocation × share is <b>${review.breakEven.toPrecision(3)}%</b> for the review alone. Reward eligibility is unverified.</p></section>
       <div class="detail-grid"><section class="panel inset"><h2>From snapshot to valuation</h2>
       <p class="formula">USD = round(exp(${[t.alpha,t.slope+' × ln(TVL)',t.sector,...t.features.map(f=>f.term)].map(esc).join(' + ')}))</p>
-      <p>${esc(data.validation.model.name)} · ${r.same} nearby sector peers / ${r.peerCount} usable records</p>
+      <p>${r.independent} independent nearby sector families / ${r.peerCount} priced records.
+      ${r.outside > 1 ? r.outside.toFixed(2)+'× outside priced TVL range.' : 'Within priced TVL range.'}</p>
       <table class="peers"><thead><tr><th>Nearest peers</th><th>TVL</th><th>Cap</th></tr></thead><tbody>${r.peers.slice(0,4).map(p=>
       `<tr><td>${esc(p.name)}</td><td>${compact(p.tvl)}</td><td>${compact(p.cap)}</td></tr>`).join('')}</tbody></table>
       <p>Without ${esc(r.omitted.slug)}’s family: ${money(r.omitted.value)} (${pct(r.omitted.value/r.value-1)}).</p></section>
-      <section class="panel inset"><h2>Protocol research plan</h2><p>${esc(r.plan.evidence)} · ${esc(r.plan.network ?? 'Confirm deployment')} · Recheck in ${r.plan.cadence} days</p>
+      <section class="panel inset"><h2>Protocol research plan</h2><p>${esc(plan.evidence)} · ${esc(plan.network ?? 'Confirm deployment')} · Recheck in ${plan.cadence} days</p>
       <ol class="plan">${r.farm_steps.map(s=>'<li>'+esc(s)+'</li>').join('')}</ol></section></div>
       ${evidencePanel(r)}<section class="panel inset scenario"><h2>Hypothetical reward and cost</h2>
-      <p>Cap × allocation × share = illustrative gross. Principal is assumed returned; capital loss is outside this calculation.</p>
+      <p>Gross = cap × allocation × share. Assumes principal is returned.</p>
       ${inputs(fields,'input',{})}
       <p>${button('scenario-reset','Reset scenario')}</p><div id="scenario-results" aria-live="polite"></div></section>`;
     scenarioPanel(r);
@@ -155,12 +158,12 @@
     if (rows.length !== 2) { main.innerHTML += '<p>Select two protocols on Rankings.</p>'; return; }
     const [a,b] = rows, result = globalThis.RadarValuation.compareRanks(a,b);
     main.innerHTML += '<div class="detail-grid">'+rows.map(r=>panel(`<a href="${link(r)}">${esc(r.name)}</a>`,
-      `<p class="value">#${r.rank} · ${money(r.value)}</p><p>TVL ${compact(r.tvl_usd)} · Bootstrap ranks ${band(r)}</p>
-      <p>${badge(r.plan.decision)} · ${r.plan.reviewMinutes} minutes</p><p>${esc(evidence.get(r.slug).basis)}</p>
-      <p>Without largest peer family: ${money(r.omitted.value)}</p>`)).join('')+'</div>'+panel('Can the order reverse?',
+      `<p class="value">#${r.rank} · ${money(r.value)}</p>
+      <p>${badge(r.plan.decision)} · ${r.plan.reviewMinutes} min · Ranks ${band(r)}</p>
+      <p>${esc(r.plan.stop)}</p>`)).join('')+'</div>'+panel('Can the order reverse?',
       `<p>${result.reversed ? 'The order reverses near '+result.weight.toFixed(4)+'× sector weight.' : 'No reversal over 0× to 2× sector weight.'}
       Rank stability bands ${Math.max(a.rankBand.p10,b.rankBand.p10) <= Math.min(a.rankBand.p90,b.rankBand.p90) ? 'overlap' : 'do not overlap'}.</p>`)+
-      panel('Same assumptions, different research costs','<p>Identical allocation, share and fees; time follows each plan. Official ranks stay fixed.</p>'+
+      panel('Same assumptions, different research costs','<p>Time follows each plan.</p>'+
       inputs(fields.filter(([k])=>k in pair),'pair',pair)+'<p>'+button('pair-reset','Reset comparison')+'</p><div id="pair-results" aria-live="polite"></div>');
     compareResults(rows);
   }
@@ -187,9 +190,8 @@
   function method() {
     const v = data.validation, later = v.cohort;
     const metric = (name,r) => [esc(name),r.n,r.med.toFixed(2),r.p80.toFixed(2),r.rmse.toFixed(2),r.rho?.toFixed(2) ?? '—',pct(r.cover80)];
-    main.innerHTML = '<h1>Valuation evidence</h1>'+panel('Evidence boundaries','<ul>'+data.evidence.limits.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ul>'+
-      `<p>${data.evidence.rankedReviewed} ranked rows have reviewed sources. Review: 2026-12-09; snapshot: ${data.date}.</p>
-      <p>${data.bootstrap.trials} family resamples, seed ${data.bootstrap.seed}. Later cohort ≥ ${later.cutoff}: train ${later.train}, test ${later.test}, family purge ${later.purged}.</p>`)+
+    main.innerHTML = '<h1>Valuation evidence</h1>'+panel('Test design','<ul>'+data.evidence.limits.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ul>'+
+      `<p>${data.bootstrap.trials} family refits. Later cohort ≥ ${later.cutoff}: ${later.train} train, ${later.test} test.</p>`)+
       panel('Held-out comparison',table(['Model / test','n','Median ×','P80 ×','Log RMSE','Spearman','80% cover'],[
       metric('Nested selector · clean',v.selected),metric('Later tracking cohort',later.selected),
       metric('Broader priced cohort',data.broaderValidation.selected),...v.metrics.map(r=>metric(r.name,r))]))+

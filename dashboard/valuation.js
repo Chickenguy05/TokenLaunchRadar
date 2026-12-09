@@ -277,6 +277,18 @@
     }).sort((a, b) => a.distance - b.distance || order(a.slug, b.slug));
   }
 
+  function peerSupport(p, peers, families) {
+    const nearby = peers.filter(peer => peer.same && peer.distance < 2);
+    const independent = new Set(nearby.map(peer => families.get(peer.slug))).size;
+    const sizes = peers.map(peer => peer.tvl);
+    const low = Math.min(...sizes), high = Math.max(...sizes);
+    const outside = p.tvl > high ? p.tvl / high : p.tvl < low ? low / Math.max(1, p.tvl) : 1;
+    const closest = nearby[0]?.distance ?? Infinity;
+    const confidence = outside > 1 ? 'Low' :
+      independent >= 5 && closest < 1 ? 'High' : independent >= 2 ? 'Medium' : 'Low';
+    return { independent, outside, confidence };
+  }
+
   const BOOTSTRAPS = 240, BOOTSTRAP_SEED = 20261114;
   function rankBootstrap(rows, train, spec, familyOf) {
     const groups = new Map();
@@ -312,11 +324,10 @@
       if (!without.has(omitFamily)) {
         without.set(omitFamily, fitValuation(train.filter(peer => families.get(peer.slug) !== omitFamily), model));
       }
-      const same = peers.filter(peer => peer.same && peer.distance < 2).length;
-      const confidence = same >= 5 && peers[0].distance < 1 ? 'High' : same >= 2 && peers[0].distance < 2 ? 'Medium' : 'Low';
+      const support = peerSupport(p, peers, families);
       return { slug: p.slug, value, low: dollars(predicted + bands[2]), high: dollars(predicted + bands[3]),
         innerLow: dollars(predicted + bands[0]), innerHigh: dollars(predicted + bands[1]), rankBand: rankBands.get(p.slug),
-        terms: fit.explain(p), confidence, same, peerCount: peers.length, peers: examples,
+        terms: fit.explain(p), ...support, same: support.independent, peerCount: peers.length, peers: examples,
         omitted: { slug: large.slug, family: omitFamily, value: dollars(without.get(omitFamily).predict(p)) } };
     }).sort((a, b) => b.value - a.value || order(a.slug, b.slug));
   }

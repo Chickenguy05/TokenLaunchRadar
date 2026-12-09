@@ -30,6 +30,8 @@ p { margin: 6px 0 14px; }
 .intro { justify-content: space-between; margin-bottom: 16px; }
 .intro p { margin: 0; color: var(--muted); }
 .eyebrow { font-size: 12px; letter-spacing: .08em; }
+.proof { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 9px 12px; border-block: 1px solid var(--line); color: var(--muted); }
+.proof b { color: var(--text); }
 .stats, .detail-grid, .filters, .scenario-inputs, .calc { display: grid; gap: 10px; }
 .stats { grid-template-columns: repeat(4, minmax(0,1fr)); margin-bottom: 14px; }
 .stat, .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }

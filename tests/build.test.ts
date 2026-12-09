@@ -69,6 +69,21 @@ test('research evidence covers every slug and distinguishes documentation from c
   }
 });
 
+test('changing a candidate TVL recomputes ranks and flags out-of-range support',()=>{
+  const fixture = structuredClone(raw);
+  const candidate = report.rows.find(row => row.rank > 20 && row.eligibility === 'Candidate');
+  assert.ok(candidate);
+  fixture.protocols.find(row => row.slug === candidate.slug).tvl_usd = 1e13;
+  const rebuilt = R.runRadar(fixture);
+  assert.deepEqual(R.ledgerProjection(rebuilt), R.ledgerProjection(report));
+  const row = rebuilt.rows.find(row => row.slug === candidate.slug);
+  assert.ok(row.value > candidate.value && row.rank < candidate.rank);
+  assert.ok(row.outside > 1);
+  assert.equal(row.confidence, 'Low');
+  assert.equal(row.plan.decision, 'Wait');
+  assert.equal(R.verifyProjection(rebuilt,expected()).ok,false);
+});
+
 test('scenario rejects overflow and invalid caps without overriding scope blockers',()=>{
   const P = globalThis.RadarPlanning, base = {...P.scenarioDefaults(30),allocation:1,share:1};
   for (const cap of [0,-1,NaN,Infinity]) assert.ok(P.scenarioValue(cap,base,'Research next').missing.length);

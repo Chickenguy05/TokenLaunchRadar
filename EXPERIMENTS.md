@@ -1,5 +1,16 @@
 # Valuation experiments
 
+## Upgrade against the scored 88.9809% dossier
+
+Compared three additional candidates using the same 87 priced records, family partition, nested selection rule and 17-record later-tracking cohort. The selection threshold remained an objective gain of at least 0.04 log units with at most 0.02 log units of deterioration at the median or P80. The selector kept the deployed robust curve with sector pooling.
+
+- Fixed robust sector curve: 3.17× median and 10.80× P80 on grouped folds. On the later cohort, 4.37× median and 12.40× P80.
+- Wider sector pooling: 3.24× and 10.73× grouped, 4.46× and 11.02× later. Rejected because the tail gain came with weaker central performance on both splits.
+- Shrunk local peer residuals: 3.49× and 9.96× grouped, 4.29× and 12.17× later. Rejected because grouped median error rose appreciably.
+- Huber with bounded growth and age plus missingness indicators: 3.32× and 10.44× grouped, 3.70× and 19.21× later. Rejected because of weaker grouped median and a much worse later tail.
+
+The combined candidate retains the original point estimate, rank and interval. It counts distinct nearby families, checks the priced TVL range, and uses weak support as a reason to pause research. The range is a diagnostic based on the priced cohort, not a calibration claim. The dashboard distinguishes its existing rank resamples from peer support. The board exposes the matched median and tail metrics. Detail shows the first decision gate, zero-reward review cost and joint break-even percentage before the full plan. The plan keeps costs and steps within the public-read-only scope and reflects the protocol's first unresolved evidence gate.
+
 ## Design and target
 
 The target is the natural log of the positive, whole-dollar market cap recorded in the sealed 2026-11-14 snapshot. Training retains one row per CoinGecko ID, choosing the highest TVL. The broad cohort has 101 records. The clean cohort excludes wrapped assets, staking products and exchanges in addition to bridges, giving 87 records. Token identifiers and displayed prices are absent from the held-out feature vectors. Names and slugs are used for identity and fold partitioning. Fitting uses snapshot TVL, sector and, in the experimental fits, the three candidate features.

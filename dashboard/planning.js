@@ -13,7 +13,7 @@
     const missing = [];
     if (!source) missing.push('primary product material');
     if (!network) missing.push('exact deployment');
-    if (valuation.rankBand.p90 - valuation.rankBand.p10 > 65) missing.push('stable relative valuation');
+    if (valuation.confidence === 'Low') missing.push('independent valuation support');
     return { source, network, blocked, missing,
       chainStatus: documented ? 'documented + snapshot' : network ? 'snapshot only' : 'deployment unconfirmed',
       decision: blocked ? 'Skip' : missing.length ? 'Wait' : 'Research next' };
@@ -33,18 +33,20 @@
     const movement = p.change === null ? 'Seven-day movement is missing; find public period-end totals or leave it unknown.'
       : Math.abs(p.change) >= 10 ? 'Distinguish flows, asset prices and reporting changes behind the large weekly move.'
       : 'Compare reported TVL with one comparable position and record scope overlap.';
-    const scope = gate.blocked ? 'Resolve the recorded scope conflict before considering any participation.'
-      : 'Campaign eligibility remains unknown without published terms.';
+    const stop = gate.blocked ? 'Resolve the recorded scope conflict before participation.'
+      : !gate.source ? 'Stop if primary material cannot identify this product.'
+      : !gate.network ? 'Stop if the exact deployment cannot be verified.'
+      : 'Stop if published terms, custody or the exit route cannot be verified.';
     const steps = [
-      `Identify ${p.name} in official product material. ${deployment} ${gate.source ? 'Use the reviewed source in the evidence trail.' : 'Primary evidence is unverified; stop if no legitimate public source is found.'} Cap this check at $0 and 8 minutes.`,
-      `${gate.source?.action ?? globalThis.RadarFocus[p.slug] ?? action} Use public read-only information. Budget ${minutes-12} minutes and $0. ${scope}`,
-      `${movement} Compare with ${peer?.name ?? 'one documented peer'} and record one difference in exposure. Snapshot TVL and model value do not establish a reward allocation.`,
-      `${exit} Budget 4 minutes and $0 for the exit sketch. Record fees, waiting time and custody as unknown until a product quote supports them. Do not deposit to complete this research plan.`,
-      `Recheck in ${cadence} days, allowing 5 minutes per follow-up. Stop after two unresolved scope, eligibility or exit checks, if the review exceeds its budget, or if public evidence cannot support the next step.`
+      `Identify ${p.name} in official product material. ${deployment} ${gate.source ? 'See evidence trail.' : 'Find a primary source first.'} Budget $0 and 8 minutes.`,
+      `${gate.source?.action ?? globalThis.RadarFocus[p.slug] ?? action} Use public read-only information. Budget ${minutes-12} minutes and $0. ${stop}`,
+      `${movement} Record one difference in exposure versus ${peer?.name ?? 'a documented peer'}.`,
+      `${exit} Budget 4 minutes and $0. Verify fees, waiting time and custody from public terms before committing funds.`,
+      `Recheck in ${cadence} days for 5 minutes. Stop after two unresolved checks or if the review exceeds its budget.`
     ];
     return { steps, kind, source:gate.source, network:gate.network, chainStatus:gate.chainStatus,
       evidence:gate.source ? 'Product source reviewed' : 'Primary source unverified',
-      reviewMinutes:minutes, cadence, cash:0, decision:gate.decision,
+      reviewMinutes:minutes, cadence, cash:0, decision:gate.decision, stop,
       gates:{ blocked:gate.blocked, missing:gate.missing, campaign:'Unverified' },
       budget:{ identify:8, product:minutes-12, exit:4, followUp:5, maxFollowUps:2 } };
   }

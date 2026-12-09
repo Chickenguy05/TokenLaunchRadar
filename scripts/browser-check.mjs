@@ -106,6 +106,10 @@ try {
   await route('detail/' + detail.slug, '.plan');
   assert.equal(await content('h1'), detail.name);
   assert.ok((await content('.stats')).includes(usd.format(detail.implied_value_usd)));
+  assert.match(await content('main'), /independent nearby sector families/);
+  const decisionPanel = '.stats + section';
+  assert.match(await content(decisionPanel), /Zero reward costs .*break-even allocation/);
+  assert.ok(await evaluate(element(decisionPanel) + '.getBoundingClientRect().bottom < innerHeight'));
   assert.equal(await evaluate('document.querySelectorAll(".plan li").length'), detail.farm_steps.length);
   await hit('details summary');
   assert.match(await content('details'), /Evidence trail/);
