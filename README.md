@@ -1,5 +1,9 @@
 # Token Launch Radar
 
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/Chickenguy05/TokenLaunchRadar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/Chickenguy05/TokenLaunchRadar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
 An offline research dashboard for the sealed DefiLlama snapshot dated 2026-11-14. It reconciles all 758 records and retains all 40 watchlist entries. A ranked value is a conditional market-cap proxy for a distinct issuance at snapshot fundamentals. The dashboard shows the supporting data, scope conflicts, held-out errors, rank stability and the cost of read-only research.
 
 The project follows the [Token Launch Radar challenge brief](https://make.fun/bounty/token-radar-01). The [project license](LICENSE) covers the source code.
