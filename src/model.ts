@@ -336,3 +336,5 @@ export function study(s: Snapshot) {
   ];
   return { decisions, estimates, validation: { ...validation, stability } };
 }
+
+export { family, foldOf };

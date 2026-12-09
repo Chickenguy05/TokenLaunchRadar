@@ -1,26 +1,34 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Token Launch Radar</title>
   <link rel="stylesheet" href="app.css">
   <script defer src="../data.js"></script>
+  <script defer src="../evidence.js"></script>
+  <script defer src="eligibility.js"></script>
+  <script defer src="valuation.js"></script>
+  <script defer src="planning.js"></script>
+  <script defer src="radar.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
-  <header class="site"><div class="header">
-    <a class="brand" href="#board"><span class="mark" aria-hidden="true"></span><span>Token Launch <b>Radar</b></span></a>
+  <a class="skip" href="#main">Skip to content</a>
+  <header><div class="frame mast">
+    <a class="brand" href="#board">Token Launch <b>Radar</b></a>
     <nav aria-label="Primary">
-      <a data-nav="board" href="#board">Rankings</a>
-      <a data-nav="compare" href="#compare">Compare <span id="compare-count"></span></a>
-      <a data-nav="audit" href="#audit">Data audit</a>
-      <a data-nav="method" href="#method">Methodology</a>
+      <a href="#board">Rankings</a><a href="#compare">Compare <span id="compare-count"></span></a>
+      <a href="#audit">Ledger</a><a href="#method">Evidence</a>
     </nav>
-    <div class="sealed"><i aria-hidden="true"></i><span id="snapshot">Sealed snapshot</span></div>
+    <span id="verification" role="status">Recomputing snapshot…</span>
   </div></header>
-  <main id="main" class="frame"><noscript>Enable JavaScript to view the local radar.</noscript></main>
-  <footer class="footer"><span>Token Launch Radar · make.fun bounty token-radar-01</span><span>Conditional valuation · Research only</span></footer>
+  <main class="frame" id="main" tabindex="-1">
+    <p>Recomputing eligibility, valuation and rank checks locally.</p>
+    <noscript>Enable JavaScript to evaluate the snapshot on this device.</noscript>
+  </main>
+  <footer class="frame">Sealed snapshot research · No live data · All figures in USD</footer>
 </body>
 </html>

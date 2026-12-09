@@ -77,3 +77,116 @@ test('ordering of source rows does not change estimates or the audit', () => {
   const reversed = { ...raw, protocols: [...raw.protocols].reverse(), watchlist: [...raw.watchlist].reverse() };
   assert.deepEqual(study(parseSnapshot(reversed)), result);
 });
+
+import '../src/evidence.js';
+import '../dashboard/eligibility.js';
+import '../dashboard/valuation.js';
+import '../dashboard/planning.js';
+import '../dashboard/radar.js';
+const engine = globalThis.RadarEligibility;
+const offline = globalThis.TokenRadar.runRadar(raw);
+
+test('offline engine reconciles all slugs with explicit scope and retains watch conflicts', () => {
+  const ledger = new Map(offline.ledger.map(l => [l.slug, l]));
+  assert.equal(ledger.size, 758);
+  assert.equal(Object.values(offline.counts).reduce((a, b) => a + b, 0), 758);
+  assert.deepEqual(offline.rows.filter(r => r.watch).map(r => r.slug).sort(), raw.watchlist);
+  for (const slug of ['wbtc', 'binance-staked-eth', 'usdt0']) assert.equal(ledger.get(slug).ranked, false);
+  assert.equal(ledger.get('wbtc').state, 'Wrapped asset');
+  assert.equal(ledger.get('binance-staked-eth').state, 'Staking product');
+  for (const slug of ['saturn', 'reti-pooling', 'plume-vaults']) {
+    assert.ok(ledger.get(slug).flags.includes('Watchlist conflict'));
+    assert.ok(ledger.get(slug).ranked);
+  }
+});
+
+test('version, ticker-only, zero cap and known family have distinct treatments', () => {
+  const base = { ...raw.protocols[0], chains: [], symbol: null, gecko_id: null, mcap_usd: null };
+  const protocol = (slug, name, extra = {}) => ({ ...base, slug, name, category: 'Lending', ...extra });
+  const synthetic = engine.parseSnapshot({ ...raw, watchlist: [], protocols: [
+    protocol('curve-root', 'Curve', { mcap_usd: 42, gecko_id: 'curve-token' }),
+    protocol('curve-v7', 'Curve v7'),
+    protocol('curve-side', 'Curve Service'),
+    protocol('ticker', 'Ticker', { symbol: 'TEST', mcap_usd: 0 }),
+    protocol('identified', 'Identified', { gecko_id: 'id', mcap_usd: 0, listed_at: '2027-03-01' }),
+    protocol('new', 'New', { change_7d: 0, listed_at: raw.as_of, symbol: '-' })
+  ] });
+  const { ledger } = engine.reconcile(synthetic, {});
+  const states = Object.fromEntries(ledger.map(l => [l.slug, l.state]));
+  assert.deepEqual(states, { 'curve-root': 'Recorded token with cap', 'curve-side': 'Family review',
+    'curve-v7': 'Versioned product', identified: 'Token signal, cap unavailable', new: 'Candidate', ticker: 'Ambiguous ticker only' });
+  assert.equal(synthetic.protocols.find(p => p.slug === 'new').age, 0);
+  assert.equal(synthetic.protocols.find(p => p.slug === 'new').change, 0);
+  assert.equal(synthetic.protocols.find(p => p.slug === 'identified').age, null);
+});
+
+test('build projection detects damaged rank, value, group, slug and watchlist', () => {
+  const { boardProjection, ledgerProjection, verifyProjection } = globalThis.TokenRadar;
+  const good = { board: boardProjection(offline), ledger: ledgerProjection(offline),
+    counts: offline.counts, watchlist: offline.watchlist };
+  assert.equal(verifyProjection(offline, good).ok, true);
+  for (const mutate of [
+    p => p.board[0][0] = 'fake',
+    p => p.board[0][1]++,
+    p => p.board[0][2]++,
+    p => p.ledger[0][1] = 'fake',
+    p => p.counts.Candidate++,
+    p => p.watchlist.pop()
+  ]) {
+    const copy = structuredClone(good);
+    mutate(copy);
+    assert.equal(verifyProjection(offline, copy).ok, false);
+  }
+});
+
+test('strict grouped validation and rank bootstrap are coherent', () => {
+  const normalized = engine.parseSnapshot(raw);
+  const train = engine.trainingRows(normalized, true);
+  const { families } = engine.reconcile(normalized, {});
+  const folds = globalThis.RadarValuation.partition(train, families, 5);
+  for (const test of folds) {
+    const other = new Set(folds.filter(x => x !== test).flat().map(p => families.get(p.slug)));
+    assert.ok(test.every(p => !other.has(families.get(p.slug))));
+  }
+  assert.equal(offline.validation.selected.n, train.length);
+  assert.ok(offline.validation.cohort.test > 0 && offline.bootstrap.trials >= 200);
+  const { dollars } = globalThis.RadarValuation;
+  for (const r of offline.rows) {
+    assert.equal(r.implied_value_usd, dollars(r.terms.alpha + r.terms.tvlTerm + r.terms.sector +
+      r.terms.features.reduce((sum, f) => sum + f.term, 0)));
+    assert.ok(r.low <= r.high && r.rankBand.p10 <= r.rankBand.p90);
+    assert.ok(r.rankBand.top10 >= 0 && r.rankBand.top10 <= 1);
+    assert.equal(r.plan.cash, 0);
+  }
+});
+
+test('scenario supports zero capital, zero hours, costly exit, zero reward, missing assumptions and reset', () => {
+  const { scenarioDefaults, scenarioValue } = globalThis.RadarPlanning;
+  const defaults = scenarioDefaults(0);
+  assert.deepEqual(scenarioValue(1000, defaults, 'Wait').missing, ['allocation', 'share']);
+  const baseline = scenarioValue(1000, { ...defaults, allocation: 0, share: 0 }, 'Research next');
+  assert.equal(baseline.net, 0);
+  assert.equal(baseline.perHour, null);
+  assert.equal(baseline.decision, 'Wait');
+  const high = scenarioValue(1000, { ...defaults, capital: 1200, wait: 365, apr: 5, exit: 300, minutes: 60,
+    allocation: 20, share: 50 }, 'Research next');
+  assert.equal(high.gross, 100);
+  assert.equal(high.capitalCost, 60);
+  assert.equal(high.cost, 380);
+  assert.equal(high.net, -280);
+  assert.equal(high.zeroReward, -380);
+  assert.equal(high.perHour, -280);
+  assert.equal(high.decision, 'Skip');
+  assert.equal(scenarioValue(1000, { ...defaults, exit: null }, 'Wait').cost, undefined);
+  assert.deepEqual(scenarioDefaults(0), defaults);
+});
+
+test('comparison recomputes an order flip and a no-flip case', () => {
+  const { compareRanks } = globalThis.RadarValuation;
+  const row = (slug, tvlTerm, sector) => ({ slug, terms: { alpha: 0, tvlTerm, sector, features: [] } });
+  const result = compareRanks(row('a', 10, 1), row('b', 10.5, 0));
+  assert.equal(result.reversed, true);
+  assert.ok(result.weight < .51 && result.weight > .48);
+  assert.ok(result.values[0] < result.values[1]);
+  assert.equal(compareRanks(row('a',11,.1), row('b',10,0)).reversed, false);
+});

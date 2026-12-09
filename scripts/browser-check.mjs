@@ -1,98 +1,209 @@
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import { mkdirSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 
-const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.RADAR_PLAYWRIGHT ?? 'playwright');
 const output = resolve(process.argv[2] ?? 'out');
 const capture = process.argv.includes('--capture');
-const root = pathToFileURL(resolve(output, 'dashboard/index.html')).href;
-const { rows } = JSON.parse(readFileSync(resolve(output, 'board.json'), 'utf8'));
-const detail = rows.find(r => r.slug === 'onre') ?? rows[0];
-const browser = await chromium.launch({
-  headless: true, executablePath: process.env.RADAR_CHROME,
-  args: ['--disable-background-networking', '--disable-component-update', '--disable-sync', '--no-first-run']
-});
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1,
-  acceptDownloads: true, locale: 'en-US' });
-const errors = [];
-const remote = [];
-context.on('request', request => { if (/^https?:/.test(request.url())) remote.push(request.url()); });
-await context.route(/^https?:/, route => route.abort());
-const page = await context.newPage();
-page.on('pageerror', error => errors.push(error.message));
-page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
-try {
-  await page.goto(root);
-  await page.locator('tbody tr').first().waitFor();
-  assert.equal(await page.locator('tbody tr').count(), 18);
-  assert.match(await page.locator('#counts').textContent(), new RegExp(rows.length + ' of ' + rows.length));
-  const target = p => p.replace(/[\W_]+/g, '');
-  await page.locator('#q').fill('not-a-known-protocol-98125');
-  assert.match(await page.locator('#results').textContent(), /No protocols match/);
-  await page.locator('#q').fill(detail.slug);
-  assert.ok((await page.locator('#results').textContent()).includes(detail.name));
-  await page.locator('[data-action="reset"]').first().click();
-  await page.locator('#cat').selectOption(detail.category);
-  assert.ok(await page.locator('.chip').count());
-  assert.ok((await page.locator('tbody tr td:nth-child(3)').allTextContents()).every(x => x === detail.category));
-  await page.locator('[data-clear="cat"]').click();
-  await page.locator('[data-action="watch"]').click();
-  assert.match(await page.locator('#counts').textContent(), /^40 of/);
-  await page.locator('[data-action="watch"]').click();
-  await page.locator('[data-sort="name"]').click();
-  assert.equal(await page.locator('[data-sort="name"]').getAttribute('aria-pressed'), 'true');
-  await page.locator('[data-action="reset"]').first().click();
-  await page.locator('[data-save]').first().click();
-  await page.locator('[data-action="saved"]').click();
-  assert.match(await page.locator('#counts').textContent(), /^1 of/);
-  await page.locator('[data-save]').first().click();
-  assert.match(await page.locator('#results').textContent(), /No protocols match/);
-  await page.locator('[data-action="saved"]').click();
-  await page.locator('[data-compare]').nth(1).check();
-  await page.locator('[data-compare]').nth(2).check();
-  await page.locator('[data-nav="compare"]').click();
-  await page.locator('.compare-grid').waitFor();
-  assert.equal(await page.locator('.compare-grid section').count(), 2);
-  await page.locator('[data-nav="audit"]').click();
-  await page.locator('#audit-q').fill('wbtc');
-  assert.ok((await page.locator('#audit-results').textContent()).toLowerCase().includes('bridge'));
-  await page.locator('[data-nav="method"]').click();
-  await page.getByRole('heading',{name:'Held-out comparison'}).waitFor();
-  assert.equal(await page.locator('table tbody tr').count(), 5);
-  await page.goto(root + '#detail/' + encodeURIComponent(detail.slug));
-  await page.getByRole('heading',{name:detail.name, exact:true}).waitFor();
-  assert.equal(await page.locator('.plan li').count(), detail.farm_steps.length);
-  await page.goto(root);
-  await page.locator('#results').waitFor();
-  const downloadPromise = page.waitForEvent('download');
-  await page.locator('[data-action="csv"]').click();
-  const csv = await downloadPromise;
-  assert.equal(target(csv.suggestedFilename()), 'tokenlaunchradarcsv');
-  await page.setViewportSize({ width: 390, height: 844 });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  if (capture) {
-    mkdirSync('screenshots', { recursive: true });
-    const shot = await context.newPage();
-    shot.on('pageerror', e => errors.push(e.message));
-    shot.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
-    await shot.goto(root);
-    await shot.locator('tbody tr').first().waitFor();
-    await shot.screenshot({path:'screenshots/1-board.png', animations:'disabled'});
-    await shot.goto(root + '#detail/' + encodeURIComponent(detail.slug));
-    await shot.locator('.plan').waitFor();
-    await shot.screenshot({path:'screenshots/2-detail.png', animations:'disabled'});
-    await shot.goto(root + '#board');
-    await shot.locator('#chain').selectOption('Ethereum');
-    await shot.locator('#conf').selectOption('High');
-    assert.match(await shot.locator('#chips').textContent(), /Ethereum.*High/);
-    assert.ok(await shot.locator('tbody tr').count());
-    await shot.screenshot({path:'screenshots/3-filtered.png', animations:'disabled'});
+const chrome = process.env.RADAR_CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const root = pathToFileURL(join(output, 'dashboard/index.html')).href;
+const { rows } = JSON.parse(readFileSync(join(output, 'board.json'), 'utf8'));
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
+const smallUsd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 2 });
+mkdirSync('.work', { recursive: true });
+const session = mkdtempSync(resolve('.work/chrome-'));
+const browser = spawn(chrome, ['--headless=new', '--no-sandbox', '--remote-debugging-pipe', '--disable-background-networking',
+  '--disable-component-update', '--disable-sync', '--disable-extensions', '--no-first-run',
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost', '--user-data-dir=' + session, 'about:blank'],
+{ windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+const errors = [], remote = [];
+let id = 0, statusBuffer = '';
+const pending = new Map();
+const inbound = browser.stdio[4], outbound = browser.stdio[3];
+inbound.setEncoding('utf8');
+inbound.on('data', chunk => {
+  statusBuffer += chunk;
+  for (let end; (end = statusBuffer.indexOf('\0')) >= 0;) {
+    const packet = JSON.parse(statusBuffer.slice(0, end));
+    statusBuffer = statusBuffer.slice(end + 1);
+    if (packet.id) {
+      const waiter = pending.get(packet.id);
+      if (waiter) (packet.error ? waiter.fail : waiter.ok)(packet.error ?? packet.result);
+      pending.delete(packet.id);
+    }
+    if (packet.method === 'Runtime.exceptionThrown') errors.push(packet.params.exceptionDetails.exception?.description ?? packet.params.exceptionDetails.text);
+    if (packet.method === 'Log.entryAdded' && packet.params.entry.level === 'error') errors.push(packet.params.entry.text);
+    if (packet.method === 'Runtime.consoleAPICalled' && packet.params.type === 'error') errors.push(packet.params.args);
+    if (packet.method === 'Network.requestWillBeSent' && /^https?:/.test(packet.params.request.url)) remote.push(packet.params.request.url);
   }
+});
+function send(method, params = {}, sessionId) {
+  return new Promise((ok, fail) => {
+    const n = ++id;
+    const timer = setTimeout(() => { pending.delete(n); fail(new Error('Chrome timed out: ' + method)); }, 30000);
+    const settle = next => value => { clearTimeout(timer); next(value); };
+    pending.set(n, { ok: settle(ok), fail: settle(fail) });
+    outbound.write(JSON.stringify({ id: n, method, params, sessionId }) + '\0');
+  });
+}
+try {
+  const { targetInfos } = await send('Target.getTargets');
+  const targetId = targetInfos.find(target => target.type === 'page').targetId;
+  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+  const call = (method, params) => send(method, params, sessionId);
+  async function evaluate(expression) {
+    const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? expression);
+    return result.result.value;
+  }
+  async function waitFor(expression) {
+    for (let n = 0; n < 150; n++) {
+      if (await evaluate(expression)) return;
+      await delay(35);
+    }
+    throw new Error('Timed out: ' + expression);
+  }
+  const element = css => 'document.querySelector(' + JSON.stringify(css) + ')';
+  const content = css => evaluate(element(css) + '?.textContent');
+  const hit = css => evaluate(element(css) + '.click()');
+  const change = (css, value) => evaluate('(()=>{const e=' + element(css) + ';e.value=' + JSON.stringify(value) +
+    ';e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  const route = async (path, css) => {
+    await evaluate('location.hash=' + JSON.stringify(path));
+    await waitFor('Boolean(' + element(css) + ')');
+  };
+  const viewport = (width, height, mobile = false) => call('Emulation.setDeviceMetricsOverride',
+    { width, height, deviceScaleFactor: 1, mobile });
+  async function screenshot(name) {
+    const image = await call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, fromSurface: true });
+    writeFileSync(join(shotDirectory, name), Buffer.from(image.data, 'base64'));
+  }
+  async function open(url) {
+    await call('Page.navigate', { url });
+    await waitFor('location.href===' + JSON.stringify(url) + ' && document.readyState==="complete"');
+  }
+  const shotDirectory = resolve(process.env.RADAR_SCREENSHOTS ?? 'screenshots');
+  if (capture) mkdirSync(shotDirectory, { recursive: true });
+  await Promise.all(['Page.enable', 'Runtime.enable', 'Network.enable', 'Log.enable'].map(method => call(method)));
+  await call('Network.setBlockedURLs', { urls: ['http://*', 'https://*', 'ws://*', 'wss://*'] });
+  await viewport(1440, 900);
+  await open(root);
+  await waitFor('document.querySelector("#verification")?.textContent.includes("matched")');
+  assert.equal(await content('#counts'), rows.length + ' of ' + rows.length + ' protocols');
+  assert.equal(await evaluate('document.querySelectorAll("tbody tr").length'), 15);
+
+  if (capture) await screenshot('1-board.png');
+  const crosschecks = [];
+  for (const row of rows.slice(0, 3)) {
+    const line = await content('[data-row="' + row.slug + '"]');
+    assert.ok(line.includes(smallUsd.format(row.implied_value_usd)));
+    crosschecks.push({ slug: row.slug, rank: row.rank, exactUsd: row.implied_value_usd,
+      coverValue: smallUsd.format(row.implied_value_usd), tvlUsd: row.tvl_usd, coverTvl: smallUsd.format(row.tvl_usd) });
+  }
+  const detail = rows[0];
+  await route('detail/' + detail.slug, '.plan');
+  assert.equal(await content('h1'), detail.name);
+  assert.ok((await content('.stats')).includes(usd.format(detail.implied_value_usd)));
+  assert.equal(await evaluate('document.querySelectorAll(".plan li").length'), detail.farm_steps.length);
+  if (capture) await screenshot('2-detail.png');
+
+  await route('board', '#q');
+  await evaluate('window.scrollTo(0,0)');
+  await hit('[data-filter=below]');
+  await change('[data-filter=maxSpan]', '40');
+  await change('[data-filter=maxCost]', '10');
+  assert.match(await content('#results'), /Rank band width ≤ 40/);
+  assert.ok(await evaluate('document.querySelectorAll("tbody tr").length') > 0);
+  if (capture) await screenshot('3-filtered.png');
+  const filtered = await content('#counts');
+
+  await hit('[data-action=reset]');
+  await change('#q', 'no-match-98125');
+  assert.match(await content('#results'), /No protocols match/);
+  await hit('[data-action=reset]');
+  await change('[data-filter=category]', detail.category);
+  assert.ok((await content('tbody')).includes(detail.name));
+  await hit('[data-action=reset]');
+  await hit('[data-filter=watch]');
+  assert.match(await content('#counts'), /^40 of/);
+  await hit('[data-filter=watch]');
+  await hit('[data-sort=name]');
+  assert.equal(await evaluate(element('[data-sort=name]') + '.closest("th").getAttribute("aria-sort")'), 'ascending');
+  await hit('[data-action=reset]');
+  await evaluate(element('[data-save]') + '.focus()');
+  for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: type === 'keyDown' ? ' ' : undefined });
+  assert.equal(await evaluate(element('[data-save]') + '.getAttribute("aria-pressed")'), 'true');
+  await hit('[data-filter=saved]');
+  assert.match(await content('#counts'), /^1 of/);
+  await hit('[data-save]');
+  assert.match(await content('#results'), /No protocols match/);
+  await hit('[data-filter=saved]');
+  await hit('[data-compare="' + rows[0].slug + '"]');
+  await hit('[data-compare="' + rows[1].slug + '"]');
+  await route('compare', '.detail-grid');
+  assert.match(await content('main'), /No reversal|order reverses/);
+  await route('audit', '#audit-q');
+  await change('#audit-q', 'wbtc');
+  assert.match(await content('#audit-results'), /Wrapped asset/);
+  await route('method', 'table');
+  assert.match(await content('main'), /Placebo: tracking age/);
+
+  await route('detail/' + detail.slug, '#scenario-results');
+  assert.match(await content('#scenario-results'), /Insufficient assumptions/);
+  await change('[data-input=minutes]', '0');
+  await change('[data-input=entry]', '1234');
+  await change('[data-input=allocation]', '0');
+  await change('[data-input=share]', '50');
+  assert.match(await content('#scenario-results'), /\$1,234.*-\$1,234/);
+  assert.equal(await evaluate('Array.from(document.querySelectorAll("dd")).at(-1).textContent'), '—');
+  await hit('[data-action=scenario-reset]');
+  assert.match(await content('#scenario-results'), /Insufficient assumptions/);
+  await change('[data-input=allocation]', '10');
+  await change('[data-input=share]', '.01');
+  await route('board', '#q');
+  await change('#board-order', 'scenario');
+  assert.equal(await evaluate(element('tbody tr') + '.dataset.row'), detail.slug);
+  assert.equal(await content('tbody tr:first-child td:first-child'), '1');
+  await hit('[data-action=reset]');
+
+  const download = join(session, 'downloads');
+  await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: download });
+  await hit('[data-action=csv]');
+  const csv = join(download, 'token-launch-radar.csv');
+  for (let i = 0; !existsSync(csv) && i < 100; i++) await delay(30);
+  assert.equal(readFileSync(csv, 'utf8').split('\r\n').length, rows.length + 1);
+
+  await viewport(390, 844, true);
+  assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+  await route('detail/' + detail.slug, '.plan');
+  assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+  await viewport(1440, 900);
+  const identity = rows.map(r => [r.slug, r.name]);
+  const visited = await evaluate('(async () => {let total=0; for (const [slug,name] of ' + JSON.stringify(identity.slice().reverse()) +
+    ') { const next="#detail/"+encodeURIComponent(slug); if(location.hash!==next){ const changed=new Promise(ok=>window.addEventListener("hashchange",ok,{once:true})); location.hash=next; await changed; }' +
+    'if(document.querySelector("h1")?.textContent===name && document.querySelector(".plan li"))total++; } return total; })()');
+  assert.equal(visited, rows.length);
+
+  const wrong = join(session, 'tampered');
+  mkdirSync(join(wrong, 'dashboard'), { recursive: true });
+  const { cpSync } = await import('node:fs');
+  cpSync(join(output, 'dashboard'), join(wrong, 'dashboard'), { recursive: true });
+  cpSync(join(output, 'evidence.js'), join(wrong, 'evidence.js'));
+  const source = readFileSync(join(output, 'data.js'), 'utf8');
+  const parsed = JSON.parse(source.slice('globalThis.RADAR_INPUT = '.length).trim().slice(0, -1));
+  parsed.expected.board[0][2]++;
+  writeFileSync(join(wrong, 'data.js'), 'globalThis.RADAR_INPUT = ' + JSON.stringify(parsed) + ';\n');
+  await open(pathToFileURL(join(wrong, 'dashboard/index.html')).href);
+  await waitFor('document.querySelector("#verification")?.textContent==="Verification failed"');
+  assert.match(await content('main'), new RegExp(detail.slug));
   assert.deepEqual(errors, []);
   assert.deepEqual(remote, []);
-  console.log('Browser passed: offline file, filters, search, sort, saved list, compare, audit, method, detail, CSV, mobile width and no remote or console errors.');
-} finally { await browser.close(); }
+  console.log(JSON.stringify({ browser: 'Chrome DevTools Protocol', fileOffline: true, remote, errors, viewport: [1440, 900],
+    mobile: [390, 844], visited, testedKeyboard: true, tamper: { slug: detail.slug, deltaUsd: 1, rejected: true },
+    filtered, crosschecks }, null, 2));
+} finally {
+  outbound.end();
+  browser.kill();
+}

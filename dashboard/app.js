@@ -1,339 +1,343 @@
 (() => {
-  'use strict';
-  const d = globalThis.RADAR;
-  const main = document.getElementById('main');
-  if (!d) {
-    main.textContent = 'Generated data.js is missing. Open the dashboard in the generated output directory.';
-    return;
-  }
-  const $ = (q) => document.querySelector(q);
-  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, ch =>
-    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
-  const moneyNF = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
-  const intNF = new Intl.NumberFormat('en-US');
-  const money = (v) => Number.isFinite(v) ? '$' + moneyNF.format(v) : 'Not recorded';
-  const finite = (v, decimals = 1) => Number.isFinite(v) ? v.toFixed(decimals) : 'Not recorded';
-  const count = (v) => intNF.format(v);
-  const rowIdx = new Map(d.rows.map(r => [r.slug, r]));
-  const ordered = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-  const uniq = (xs) => [...new Set(xs)].sort(ordered);
-  const defaults = { q: '', cat: '', chain: '', conf: '', risk: '', scope: '', minTvl: '', maxTvl: '', minValue: '', maxValue: '' };
-  const f = { ...defaults };
-  let key = 'rank';
-  let down = false;
-  let page = 0;
-  let view = '';
-  let auditLimit = 60;
-  const perPage = 18;
-  let saved = new Set();
-  try { saved = new Set(JSON.parse(localStorage.getItem('radar.saved.v1') ?? '[]').filter(x => rowIdx.has(x))); } catch {}
-  const compared = new Set();
-  const metric = (v, label) => '<div class="metric"><b>' + esc(v) + '</b><span>' + esc(label) + '</span></div>';
-  const pill = (v, kind = String(v).toLowerCase()) => '<span class="pill ' + esc(kind) + '">' + esc(v) + '</span>';
-  const btn = (label, action, extra = '') => '<button type="button" class="button ' + esc(extra) + '" data-action="' + esc(action) + '">' + esc(label) + '</button>';
-  const options = (xs, first) => '<option value="">' + esc(first) + '</option>' + xs.map(x => '<option value="' + esc(x) + '">' + esc(x) + '</option>').join('');
+  const main = document.querySelector('#main'), status = document.querySelector('#verification');
+  const { scenarioDefaults, scenarioValue } = globalThis.RadarPlanning;
+  const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
+  const compact = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 2 });
+  const whole = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+  const $ = n => n == null ? '—' : compact.format(n);
+  const money = n => n == null ? '—' : usd.format(n);
+  const pct = n => n == null ? '—' : (n * 100).toFixed(1) + '%';
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+  const safe = row => '#detail/' + encodeURIComponent(row.slug);
+  const rankBand = r => r.rankBand.p10 + '–' + r.rankBand.p90;
+  const span = r => r.rankBand.p90 - r.rankBand.p10;
+  const fresh = () => ({ q: '', category: '', chain: '', decision: '', maxSpan: '', maxCost: '', below: false,
+    watch: false, saved: false, sort: 'rank', direction: 1, page: 1 });
+  let filters = fresh(), data, bySlug, selected = new Set(), scenarios = new Map(), saved = new Set();
+  let auditQ = '', auditGroup = '';
+  try { saved = new Set(JSON.parse(localStorage.getItem('token-radar-saved-v2') ?? '[]')); } catch { /* Storage may be disabled. */ }
+  const sortFields = {
+    rank: r => r.rank, name: r => r.name, tvl: r => r.tvl_usd, change: r => r.change_7d, age: r => r.tracking_days,
+    value: r => r.implied_value_usd, span, decision: r => r.plan.decision,
+    scenario: r => scenarioValue(r.value, scenarios.get(r.slug) ?? {}, r.plan.decision).net ?? null
+  };
   const controls = [
-    ['cat', 'Category', uniq(d.rows.map(r => r.category).filter(Boolean)), 'All categories'],
-    ['chain', 'Chain', uniq(d.rows.flatMap(r => r.chains)), 'All chains'],
-    ['conf', 'Evidence', ['High', 'Medium', 'Low'], 'Any evidence'],
-    ['risk', 'Risk', ['Elevated', 'Structural'], 'Any risk']
+    ['capital', 'Principal ($)'], ['entry', 'Entry fees ($)'], ['exit', 'Exit fees ($)'],
+    ['minutes', 'Active time (min)'], ['wait', 'Capital tied up (days)'], ['apr', 'Capital opportunity cost (%/yr)'],
+    ['hourly', 'Time value ($/hr)'], ['allocation', 'Hypothetical allocation (% of valued supply)'],
+    ['share', 'Your hypothetical share of allocation (%)']
   ];
-  const ranges = [['minTvl','Min TVL ($M)'],['maxTvl','Max TVL ($M)'],['minValue','Min value ($M)'],['maxValue','Max value ($M)']];
-  const currentMethod = d.validation.metrics[d.validation.winner];
-  const cLink = (slug) => '#detail/' + encodeURIComponent(slug);
-  $('#snapshot').textContent = 'SNAPSHOT · ' + d.date;
+  const button = (action, text) => '<button type="button" data-action="' + action + '">' + text + '</button>';
+  const checked = value => value ? ' checked' : '';
+  const choices = (values, current, empty) => '<option value="">' + empty + '</option>' +
+    values.map(v => '<option' + (v === current ? ' selected' : '') + '>' + esc(v) + '</option>').join('');
+  const badge = label => '<span class="badge ' + label.toLowerCase().replaceAll(' ', '-') + '">' + esc(label) + '</span>';
+  const small = (heading, value, note) => '<div class="stat"><small>' + heading + '</small><strong>' + value +
+    '</strong><span>' + note + '</span></div>';
+  function budget(r) { return scenarioValue(r.value, scenarioDefaults(r.plan.reviewMinutes), r.plan.decision).cost; }
 
-  function filtered() {
-    const q = f.q.trim().toLowerCase();
-    return d.rows.filter(r => {
-      const term = !q || [r.name, r.slug, r.category, ...r.chains].join(' ').toLowerCase().includes(q);
-      return term && (!f.cat || r.category === f.cat) && (!f.chain || r.chains.includes(f.chain)) &&
-        (!f.conf || r.confidence === f.conf) && (!f.risk || r.risk === f.risk) &&
-        (!f.scope || (f.scope === 'watch' ? r.watch : saved.has(r.slug))) &&
-        (!f.minTvl || r.tvl_usd >= Number(f.minTvl) * 1e6) && (!f.maxTvl || r.tvl_usd <= Number(f.maxTvl) * 1e6) &&
-        (!f.minValue || r.implied_value_usd >= Number(f.minValue) * 1e6) &&
-        (!f.maxValue || r.implied_value_usd <= Number(f.maxValue) * 1e6);
-    }).sort((a, b) => {
-      const diff = typeof a[key] === 'number' ? a[key] - b[key] : ordered(String(a[key]), String(b[key]));
-      return (down ? -diff : diff) || a.rank - b.rank;
-    });
+  function matching() {
+    const q = filters.q.trim().toLowerCase();
+    const n = value => value === '' ? Infinity : Number(value);
+    const get = sortFields[filters.sort];
+    return data.rows.filter(r => (!q || (r.name + ' ' + r.slug).toLowerCase().includes(q)) &&
+      (!filters.category || r.category === filters.category) && (!filters.chain || r.chains.includes(filters.chain)) &&
+      (!filters.decision || r.plan.decision === filters.decision) && (!filters.below || r.tvl_usd < data.floor) &&
+      (!filters.watch || r.watch) && (!filters.saved || saved.has(r.slug)) &&
+      span(r) <= n(filters.maxSpan) && budget(r) <= n(filters.maxCost))
+      .sort((a, b) => {
+        const x = get(a), y = get(b);
+        if (x == null || y == null) return Number(x == null) - Number(y == null) || a.rank - b.rank;
+        return (x < y ? -1 : x > y ? 1 : 0) * filters.direction || a.rank - b.rank;
+      });
   }
-
-  function chart(rows) {
-    if (!rows.length) return '<p class="empty">The plot follows your filters. Clear them to restore the data.</p>';
-    const width = 600, height = 148;
-    const lowX = Math.floor(Math.log10(Math.min(...d.rows.map(r => Math.max(1, r.tvl_usd)))));
-    const highX = Math.ceil(Math.log10(Math.max(...d.rows.map(r => r.tvl_usd))));
-    const lowY = Math.floor(Math.log10(Math.min(...d.rows.map(r => r.implied_value_usd))));
-    const highY = Math.ceil(Math.log10(Math.max(...d.rows.map(r => r.implied_value_usd))));
-    const left = 58, top = 8, right = width - 18, bottom = 114;
-    const project = (v, lo, hi, a, b) => a + (Math.log10(Math.max(1, v)) - lo) / Math.max(1, hi - lo) * (b - a);
-    const x = v => project(v, lowX, highX, left, right);
-    const y = v => project(v, lowY, highY, bottom, top);
-    let grid = '<line x1="' + left + '" x2="' + left + '" y1="' + top + '" y2="' + bottom + '" stroke="#385461"/>';
-    for (let i = lowY; i <= highY; i++) {
-      const at = y(10 ** i);
-      grid += '<line x1="' + left + '" x2="' + right + '" y1="' + at + '" y2="' + at + '" stroke="#385461" opacity=".5"/>' +
-        '<text x="' + (left - 7) + '" y="' + (at + 3) + '" text-anchor="end">' + money(10 ** i) + '</text>';
-    }
-    for (let i = lowX; i <= highX; i++) grid += '<text x="' + x(10 ** i) + '" y="130" text-anchor="middle">' + money(10 ** i) + '</text>';
-    grid += '<text x="9" y="142">Value ↑</text><text x="' + right + '" y="145" text-anchor="end">TVL →</text>';
-    const dots = rows.map(r => '<circle cx="' + x(r.tvl_usd).toFixed(2) + '" cy="' + y(r.implied_value_usd).toFixed(2) +
-      '" r="' + (r.watch ? 4.6 : 3.6) + '" fill="' + (r.watch ? '#f5c276' : '#8ce0c1') + '" opacity=".85"><title>' +
-      esc(r.name) + ' · TVL ' + money(r.tvl_usd) + ' · estimated ' + money(r.implied_value_usd) + '</title></circle>').join('');
-    return '<svg class="plot" role="img" aria-label="Log scale scatter plot of TVL versus implied conditional value" viewBox="0 0 ' +
-      width + ' ' + height + '" preserveAspectRatio="none">' + grid + dots + '</svg>';
+  const headers = [['rank', '#'], ['name', 'Protocol'], ['tvl', 'TVL'], ['change', '7d TVL'], ['age', 'Tracked'],
+    ['value', 'Value if issued'], ['span', 'Rank P10–P90'], ['decision', 'Research status']];
+  function toolbar() {
+    const cats = [...new Set(data.rows.map(r => r.category).filter(Boolean))].sort();
+    const chains = [...new Set(data.rows.flatMap(r => r.chains))].sort();
+    const select = (key, label, values, any) => `<label>${label}<select data-filter="${key}">${choices(values, filters[key], any)}</select></label>`;
+    const limit = (key, label) => `<label>${label}<input type="number" min="0" step="any" data-filter="${key}" value="${esc(filters[key])}"></label>`;
+    return `<div class="filters">
+      <label>Search<input id="q" data-filter="q" placeholder="Name or slug" value="${esc(filters.q)}"></label>
+      ${select('category', 'Sector', cats, 'All sectors')}${select('chain', 'Network', chains, 'All networks')}
+      ${select('decision', 'Read-only triage', ['Research next', 'Wait', 'Skip'], 'Any status')}
+      ${limit('maxSpan', 'Max rank spread')}${limit('maxCost', 'Review budget ($)')}
+    </div><div class="actions">
+      ${[['Below ' + $(data.floor),'below'],['Watchlist only','watch'],['Saved only','saved']].map(([label,key]) =>
+        `<label class="check"><input type="checkbox" data-filter="${key}"${checked(filters[key])}>${label}</label>`).join('')}
+      <label class="check">Order <select id="board-order"><option value="rank">Official rank</option>
+        <option value="scenario"${filters.sort === 'scenario' ? ' selected' : ''}>Scenario net</option></select></label>
+      ${button('reset','Reset')}${button('csv','CSV')}</div>`;
   }
-
-  function bars(rows) {
-    if (!rows.length) return '<p class="empty">No categories in this view.</p>';
-    const dict = new Map();
-    for (const r of rows) dict.set(r.category ?? 'Unclassified', (dict.get(r.category ?? 'Unclassified') ?? 0) + 1);
-    const top = [...dict].sort((a,b) => b[1] - a[1] || ordered(a[0], b[0])).slice(0, 6);
-    return '<div class="bars">' + top.map(([k,n]) => '<div class="barrow"><strong>' + esc(k) +
-      '</strong><div class="track"><div class="fill" style="width:' + (100*n/top[0][1]).toFixed(1) +
-      '%"></div></div><span class="number">' + n + '</span></div>').join('') + '</div>';
+  function results() {
+    const rows = matching(), size = 15;
+    const pages = Math.max(1, Math.ceil(rows.length / size));
+    filters.page = Math.min(filters.page, pages);
+    const part = rows.slice((filters.page - 1) * size, filters.page * size);
+    const relevant = (filters.below ? 'Below snapshot floor. ' : '') +
+      (filters.maxSpan !== '' ? 'Rank band width ≤ ' + esc(filters.maxSpan) + '. ' : '') +
+      (filters.maxCost !== '' ? 'Read-only time budget ≤ ' + money(Number(filters.maxCost)) + ' at $20/hr.' : '');
+    document.querySelector('#results').innerHTML = '<div class="resulthead"><strong id="counts" role="status">' +
+      rows.length + ' of ' + data.rows.length + ' protocols</strong><span>' + relevant + '</span></div>' +
+      (!part.length ? '<p class="empty">No protocols match. Reset the filters to see the full board.</p>' :
+        '<div class="table-scroll" tabindex="0" aria-label="Ranked protocols"><table><thead><tr>' +
+        headers.map(([key, label]) => '<th scope="col"' + (filters.sort === key ? ' aria-sort="' +
+          (filters.direction > 0 ? 'ascending' : 'descending') + '"' : '') + '><button data-sort="' + key + '">' + label +
+          (filters.sort === key ? (filters.direction > 0 ? ' ↑' : ' ↓') : '') + '</button></th>').join('') +
+        '<th scope="col">Tools</th></tr></thead><tbody>' + part.map(rowHtml).join('') + '</tbody></table></div>' +
+        '<div class="pages">' + button('prev', 'Previous') + '<span>Page ' + filters.page + ' of ' + pages + '</span>' +
+        button('next', 'Next') + '</div>');
+    document.querySelector('[data-action=prev]')?.toggleAttribute('disabled', filters.page <= 1);
+    document.querySelector('[data-action=next]')?.toggleAttribute('disabled', filters.page >= pages);
   }
-
+  function rowHtml(r) {
+    const net = filters.sort === 'scenario' ? sortFields.scenario(r) : undefined;
+    const change = r.change_7d;
+    const changeLabel = change == null ? '—' : (change > 0 ? '+' : '') + change.toFixed(2) + '%';
+    return `<tr data-row="${esc(r.slug)}"><td class="rank">${r.rank}</td><td><a href="${safe(r)}"><b>${esc(r.name)}</b></a>
+      <small>${esc(r.category ?? 'Unclassified')}${r.watch ? ' · Watchlist' : ''}${r.flags.includes('Watchlist conflict') ? ' · Conflict' : ''}</small></td>
+      <td>${$(r.tvl_usd)}</td><td class="${change == null ? 'muted' : change >= 0 ? 'positive' : 'negative'}">${changeLabel}</td>
+      <td>${r.tracking_days == null ? '—' : whole.format(r.tracking_days) + ' d'}</td>
+      <td class="value">${$(r.value)}${net !== undefined ? `<small>Scenario ${money(net)}</small>` : ''}</td>
+      <td>${rankBand(r)}<small>${r.confidence} peer support</small></td>
+      <td>${badge(r.plan.decision)}<small>${r.plan.reviewMinutes} min · ${money(budget(r))} time</small></td>
+      <td><div class="tools"><button data-save="${esc(r.slug)}" aria-label="Save ${esc(r.name)}" aria-pressed="${saved.has(r.slug)}">${saved.has(r.slug) ? '★' : '☆'}</button>
+      <input type="checkbox" aria-label="Compare ${esc(r.name)}" data-compare="${esc(r.slug)}"${checked(selected.has(r.slug))}
+      ${selected.size >= 2 && !selected.has(r.slug) ? 'disabled' : ''}></div></td></tr>`;
+  }
   function board() {
-    main.innerHTML = '<section class="hero"><div><div class="eyebrow">Pre-token protocol research</div><h1>Token Launch Radar</h1>' +
-      '<p class="subtitle">Ranked by estimated token value <strong>if launched</strong>. Explore the peers, uncertainty and the next research step.</p></div>' +
-      '<div class="metrics">' + metric(d.total, 'Snapshot protocols') + metric(d.rows.length, 'Ranked candidates') +
-      metric(d.watchCount + '/' + d.watchCount, 'Watchlist covered') + '</div></section>' +
-      '<div class="stats"><section class="panel tile"><div class="section-head"><h3>TVL vs. implied value</h3><small>USD · log scales</small></div>' +
-      '<div id="chart"></div><div class="flag">● Mint: candidate &nbsp; <span style="color:var(--gold)">● Gold: official watchlist</span></div></section>' +
-      '<section class="panel tile"><div class="section-head"><h3>Category concentration</h3><small>Protocols in view</small></div>' +
-      '<div id="bars"></div></section></div>' +
-      '<aside class="panel-note"><b>MODEL</b><span>' + esc(currentMethod.name) + ' · ' + d.validation.n +
-      ' validation records · ' + finite(d.validation.outer.med,2) + '× nested median error · ' +
-      finite(d.validation.outer.coverage * 100,0) + '% empirical band coverage</span></aside>' +
-      '<section class="panel board"><div class="board-head"><div><h2>Ranked protocols</h2><p id="counts" class="counts" aria-live="polite"></p></div>' +
-      '<div class="actions">' + btn('Official watchlist','watch','quiet') + btn('Saved','saved','quiet') + btn('Export CSV','csv','quiet') + '</div></div>' +
-      '<div class="filters"><div class="field search"><label for="q">Search protocols</label><input id="q" data-f="q" type="search" placeholder="Name, ticker slug or chain"></div>' +
-      controls.map(([id,label,xs,empty]) => '<div class="field"><label for="' + id + '">' + label + '</label><select id="' + id + '" data-f="' +
-        id + '">' + options(xs, empty) + '</select></div>').join('') + btn('Reset','reset','quiet') + '</div><div id="chips" class="chips"></div>' +
-      '<details class="advanced"><summary>TVL and value ranges</summary><div class="advanced-fields">' + ranges.map(([id,label]) => '<div class="field"><label for="' +
-      id + '">' + label + '</label><input id="' + id + '" data-f="' + id + '" type="number" min="0" step="any"></div>').join('') +
-      '</div></details><div id="results"></div></section>';
-    for (const input of main.querySelectorAll('[data-f]')) input.value = f[input.dataset.f];
-    draw();
-  }
-
-  const heads = [['rank','Rank'],['name','Protocol'],['category','Category'],['tvl_usd','TVL'],['implied_value_usd','Implied value'],
-    ['low','Range, low–high'],['confidence','Evidence'],['risk','Risk']];
-  function draw() {
-    const rows = filtered();
-    const maxPage = Math.max(0, Math.ceil(rows.length / perPage) - 1);
-    page = Math.min(maxPage, Math.max(0, page));
-    $('#chart').innerHTML = chart(rows);
-    $('#bars').innerHTML = bars(rows);
-    $('#counts').textContent = count(rows.length) + ' of ' + count(d.rows.length) + ' candidates · select a protocol for its research plan';
-    for (const button of main.querySelectorAll('[data-action="watch"], [data-action="saved"]')) {
-      const active = f.scope === button.dataset.action;
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-pressed', active);
-    }
-    const filterLabels = Object.fromEntries([...controls.map(x => x.slice(0, 2)), ...ranges, ['q','Search'],['scope','List']]);
-    $('#chips').innerHTML = Object.entries(f).filter(([,v]) => v).map(([k,v]) => '<button type="button" data-clear="' +
-      esc(k) + '" class="chip" aria-label="Remove ' + esc(filterLabels[k]) + ' filter">' + esc(filterLabels[k]) + ': ' + esc(v) + ' ×</button>').join('');
-    if (!rows.length) {
-      $('#results').innerHTML = '<div class="empty">No protocols match the current filters. ' + btn('Clear all filters','reset') + '</div>';
-      return;
-    }
-    $('#results').innerHTML = '<div class="table-scroll"><table><thead><tr>' + heads.map(([k,label]) => '<th aria-sort="' +
-      (key === k ? (down ? 'descending' : 'ascending') : 'none') + '"><button type="button" class="sort" aria-pressed="' +
-      (key === k) + '" data-sort="' + k + '">' + label + (key === k ? (down ? ' ↓' : ' ↑') : '') + '</button></th>').join('') +
-      '<th>Save / Compare</th></tr></thead><tbody>' + rows.slice(page*perPage, (page+1)*perPage).map(r => '<tr><td class="num">' +
-      String(r.rank).padStart(2,'0') + '</td><td><a class="protocol" href="' + esc(cLink(r.slug)) + '">' + esc(r.name) + '</a>' +
-      '<span class="cell-sub">' + esc(r.chains.slice(0,2).join(' · ') || 'Chain not recorded') + (r.chains.length > 2 ? ' +' + (r.chains.length-2) : '') +
-      (r.watch ? ' · Watchlist' : '') + '</span></td><td>' + esc(r.category ?? 'Unclassified') + '</td><td class="num">' +
-      money(r.tvl_usd) + '</td><td class="num value">' + money(r.implied_value_usd) + '</td><td class="num">' + money(r.low) + ' – ' +
-      money(r.high) + '</td><td>' + pill(r.confidence) + '</td><td>' + pill(r.risk) + '</td><td><div class="icons">' +
-      '<button class="icon" type="button" data-save="' + esc(r.slug) + '" aria-pressed="' + saved.has(r.slug) +
-      '" aria-label="Save ' + esc(r.name) + '">' + (saved.has(r.slug) ? '★' : '☆') + '</button>' +
-      '<input class="check" type="checkbox" data-compare="' + esc(r.slug) + '" aria-label="Compare ' + esc(r.name) + '"' +
-      (compared.has(r.slug) ? ' checked' : (compared.size >= 4 ? ' disabled' : '')) + '></div></td></tr>').join('') +
-      '</tbody></table></div><div class="paging"><span>Showing ' + (page*perPage+1) + '–' + Math.min(rows.length,(page+1)*perPage) +
-      ' of ' + count(rows.length) + '</span><div><button type="button" class="button quiet" data-action="prev"' +
-      (page===0?' disabled':'') + '>Previous</button><button type="button" class="button quiet" data-action="next"' +
-      (page===maxPage?' disabled':'') + '>Next</button></div></div>';
+    const v = data.validation.selected;
+    main.innerHTML = '<section class="intro"><div><small class="eyebrow">DEFILLAMA SNAPSHOT · ' + data.date +
+      '</small><h1>Token launch rankings</h1><p>Conditional market-cap proxy · Read-only research</p></div>' +
+      '<a class="quiet" href="#method">Review the model →</a></section><div class="stats">' +
+      small('Snapshot reconciled', data.total, data.rows.length + ' ranked · see ledger') +
+      small('Watchlist coverage', data.rows.filter(r => r.watch).length + ' / ' + data.watchlist.length,
+        data.rows.filter(r => r.flags.includes('Watchlist conflict')).length + ' flagged for scope review') +
+      small('Nested held-out error', v.med.toFixed(2) + '× median', 'P80 ' + v.p80.toFixed(2) + '× · ' + v.n + ' priced tokens') +
+      small('Later tracking cohort', data.validation.cohort.selected.med.toFixed(2) + '× median',
+        data.validation.cohort.test + ' priced tokens · same snapshot') +
+      '</div><section class="panel board" aria-label="Protocol filters and ranks">' + toolbar() + '<div id="results"></div></section>';
+    results();
   }
 
   function detail(r) {
-    const log = v => Math.log(Math.max(1,v));
-    const spot = Math.max(0,Math.min(100,100*(log(r.implied_value_usd)-log(r.low)) / (log(r.high)-log(r.low) || 1)));
-    const facts = (items) => '<div class="facts">' + items.map(([a,b]) => '<div class="fact"><span>' + esc(a) + '</span><b>' + esc(b) + '</b></div>').join('') + '</div>';
-    const peerRows = r.peers.map(p => '<div class="peer-row"><div><strong>' + esc(p.name) + '</strong><span class="cell-sub">' +
-      esc(p.category ?? 'Unclassified') + (p.same ? ' · same category' : '') + '</span></div><div class="track"><div class="fill" style="width:' +
-      (100 * p.cap / Math.max(...r.peers.map(x => x.cap))).toFixed(1) + '%"></div></div><div class="num">' + money(p.cap) +
-      '<span class="cell-sub">' + finite(p.multiple,2) + '× TVL</span></div></div>').join('');
-    main.innerHTML = '<a href="#board" class="back">← Back to rankings</a><div class="detail-head"><div><div class="eyebrow">Rank ' +
-      r.rank + ' · Protocol detail</div><h1>' + esc(r.name) + '</h1><div class="tags">' + pill(r.category ?? 'Unclassified','category') +
-      pill(r.chains.join(' · ') || 'Unknown chain','chain') + (r.watch ? pill('Official watchlist','watch') : '') + '</div></div>' +
-      '<div class="actions"><button type="button" class="button quiet" data-save="' + esc(r.slug) + '" aria-pressed="' + saved.has(r.slug) +
-      '">' + (saved.has(r.slug) ? '★ Saved' : '☆ Save for research') + '</button><button type="button" class="button quiet" data-dcompare="' +
-      esc(r.slug) + '">' + (compared.has(r.slug)?'Remove comparison':'Add to comparison') + '</button></div></div>' +
-      '<div class="detail-grid"><div class="stack"><section class="panel detail-tile"><div class="section-head"><h2>Conditional value</h2>' +
-      pill(r.confidence + ' evidence',r.confidence.toLowerCase()) + '</div><div class="estimate-line"><div><span>Market-cap proxy · if launched</span><strong>' +
-      money(r.implied_value_usd) + '</strong></div><div><span>Observed TVL</span><b class="num">' + money(r.tvl_usd) +
-      '</b></div></div><div class="interval" aria-label="Model estimate lies between the low and high scenarios"><i style="left:' + spot +
-      '%"></i></div><div class="range-label"><span>Low ' + money(r.low) + '</span><span>High ' + money(r.high) +
-      '</span></div><p>Empirical error band from held-out token records, widened for weak peers or model disagreement.</p>' +
-      facts([['Selected model',currentMethod.name],['Nearest comparable category match',r.same_category_peers+' / 10'],
-        ['Peer-only estimate',money(r.peer_value)],['TVL change, 7 days',r.change_7d === null ? 'Not recorded' : finite(r.change_7d,2)+'%']]) + '</section>' +
-      '<section class="panel detail-tile"><div class="section-head"><h2>Comparable token records</h2><small>Market cap · USD</small></div>' +
-      '<div class="peer-list"><div class="peer-row peer-head"><span>Protocol</span><span>Relative market cap</span><span>Cap / TVL</span></div>' +
-      peerRows + '</div><p>Nearby peers cross-check the selected estimate. They are ranked by TVL, category and chain similarity.</p></section>' +
-      '<section class="panel detail-tile"><h2>What can change the result</h2><p><b>Upside.</b> ' + esc(r.upside) +
-      '</p><p><b>Downside.</b> ' + esc(r.downside) + '</p></section></div>' +
-      '<div class="stack"><section class="panel detail-tile"><div class="section-head"><h2>Research plan</h2>' + pill(r.risk + ' risk',r.risk.toLowerCase()) +
-      '</div><p>Read-only verification, cost checks and a stop rule before committing funds.</p><ol class="plan">' +
-      r.farm_steps.map(s => '<li>' + esc(s) + '</li>').join('') + '</ol></section>' +
-      '<section class="panel detail-tile"><h2>Evidence and gaps</h2><p>' + esc(r.eligibility) + '</p><p><b>Verify.</b> ' + esc(r.evidence) +
-      '</p>' + (r.reference ? '<p><b>Primary documentation · for diligence only.</b> <span class="source-text">' +
-      esc(r.reference.url) + '</span></p>' : '') +
-      '<p><b>Missing from snapshot.</b> Contract, token ownership and rights, fees, revenue, FDV, campaign terms and launch history.</p></section></div></div>';
+    const t = r.terms, source = r.plan.source;
+    const terms = [t.alpha.toFixed(8), t.slope.toFixed(8) + ' × ln(TVL)', t.sector.toFixed(8), ...t.features.map(f => f.term.toFixed(8))];
+    const tracked = (r.change_7d == null ? '7d unavailable' : r.change_7d.toFixed(2) + '% / 7d') +
+      ' · ' + (r.tracking_days == null ? 'age unavailable' : r.tracking_days + ' days tracked');
+    main.innerHTML = `<a class="quiet" href="#board">← Rankings</a>
+      <section class="intro"><div><small class="eyebrow">RANK ${r.rank} · ${esc(r.category ?? 'Unclassified')}</small>
+      <h1>${esc(r.name)}</h1><p>${esc(r.reason)} ${r.watch ? 'Official watchlist.' : ''}</p></div>${badge(r.plan.decision)}</section>
+      <div class="stats">
+        ${small('Sealed TVL', $(r.tvl_usd), tracked)}
+        ${small('Value if issued', money(r.value), `80% band ${$(r.low)}–${$(r.high)}`)}
+        ${small('Rank stability', rankBand(r), `${pct(r.rankBand.top10)} top-10 resamples · ${data.bootstrap.trials} trials`)}
+        ${small('Read-only review', r.plan.reviewMinutes + ' min', `\$0 cash · ${money(budget(r))} time in zero-reward case`)}
+      </div><div class="detail-grid"><section class="panel inset"><h2>From snapshot to valuation</h2>
+      <p class="formula">USD = round(exp(${terms.join(' + ')}))</p>
+      <p class="muted">Rounded coefficients · ${data.validation.model.name} · ${r.same} nearby sector peers / ${r.peerCount} usable records.</p>
+      <table class="peers"><thead><tr><th>Nearest peers</th><th>TVL</th><th>Cap</th></tr></thead><tbody>
+      ${r.peers.slice(0,4).map(p => `<tr><td>${esc(p.name)}${p.same ? ' · same sector' : ''}</td><td>${$(p.tvl)}</td><td>${$(p.cap)}</td></tr>`).join('')}
+      </tbody></table><p class="muted">Without ${esc(r.omitted.slug)}’s family (largest cap among five nearest):
+      ${$(r.omitted.value)} (${pct(r.omitted.value / r.value - 1)} vs. baseline). Rank band measures model stability.</p></section>
+      <section class="panel inset"><h2>Protocol research plan</h2><p class="muted">${r.plan.evidence} ·
+      ${esc(r.plan.network ?? 'Confirm deployment')} · Recheck in ${r.plan.cadence} days</p>
+      <ol class="plan">${r.farm_steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+      ${source ? `<p class="source">${esc(source.url)}</p>` : ''}</section></div>
+      <section class="panel inset scenario"><h2>Hypothetical reward and cost</h2>
+      <p class="muted">Market cap × allocation × share = illustrative gross reward. Principal is assumed returned. Capital loss is outside this calculation.</p>
+      <div class="scenario-inputs">${controls.map(([key, label]) => `<label>${label}
+      <input min="0" step="any" type="number" data-input="${key}" ${['allocation','share'].includes(key) ? 'max="100"' : ''}></label>`).join('')}</div>
+      <p>${button('scenario-reset','Reset scenario')}</p><div id="scenario-results" aria-live="polite"></div></section>`;
+    scenarioPanel(r);
   }
 
-  function methodology() {
-    const models = d.validation.metrics.map((m,i) => '<tr><td>' + esc(m.name) + (i===d.validation.winner?' · selected':'') +
-      '</td><td class="num">' + finite(m.med,2) + '×</td><td class="num">' + finite(m.p80,2) + '×</td><td class="num">' +
-      finite(m.signed,2) + '×</td></tr>').join('');
-    main.innerHTML = '<section class="body-page"><div class="eyebrow">Model notes</div><h1>Methodology</h1>' +
-      '<p class="subtitle">The displayed value is a conditional market-cap proxy. The ranking does not estimate launch timing or reward size.</p>' +
-      '<section class="panel tile"><h2>Held-out comparison</h2><p class="metric-note">' + d.validation.n +
-      ' independently identified token records · five grouped folds (' + d.validation.folds.join(', ') +
-      ') · market cap hidden at prediction time. Values are multiplicative errors, lower is better except median bias where 1× is centered.</p>' +
-      '<div class="table-scroll"><table><thead><tr><th>Candidate model</th><th>Median error</th><th>P80 error</th><th>Median actual / estimated</th></tr></thead><tbody>' +
-      models + '</tbody></table></div><p class="metric-note"><strong>Independent model-selection check.</strong> An outer fold is held out while inner folds choose the model and calibrate its interval. Across outer folds, median error ' +
-      finite(d.validation.outer.med,2) + '×, P80 error ' + finite(d.validation.outer.p80,2) + '× and empirical interval coverage ' +
-      finite(100*d.validation.outer.coverage,1) + '%. Spearman ' + finite(d.validation.outer.spearman,2) + ', within 2× ' +
-      finite(100*d.validation.outer.within2,1) + '% and within 3× ' + finite(100*d.validation.outer.within3,1) +
-      '%.</p></section><div class="method-grid"><section class="panel tile"><h2>Eligibility</h2>' +
-      '<ul class="notes"><li>Official watchlist is preserved and conflicting signals are labeled.</li><li>CoinGecko ID or a market cap is evidence of a token record. Ticker-only records need review.</li>' +
-      '<li>Clear bridge/exchange records are out of scope. Derivative markers are reviewed rather than assumed to prove an existing governance token.</li>' +
-      '<li>Only exact slugs are ranked. Versioned products or a known token-bearing family member are set aside outside the required watchlist.</li></ul></section>' +
-      '<section class="panel tile"><h2>Model and limitations</h2><ul class="notes"><li>Use the frozen fields TVL, category and chain context. Market cap is the comparison target rather than FDV.</li>' +
-      '<li>Peer matching uses log-TVL distance, category penalty and chain overlap. The robust curve fits median pair slopes with category residual shrinkage.</li>' +
-      '<li>Model selection uses median log error plus a tail penalty. Scenario bands use the observed residual spread and local peer gaps. Evidence labels are heuristic.</li>' +
-      '<li>Validation holds out current listed tokens within one cross-section. It cannot verify real future launches or campaign economics.</li></ul></section></div>' +
-      '<section class="panel tile"><h2>Frozen data</h2><p class="metric-note">' + esc(d.source) + '</p><p class="metric-note">Missing market cap ' +
-      d.missing.cap + ' · ticker ' + d.missing.symbol + ' · CoinGecko ID ' + d.missing.gecko + ' · listing date ' + d.missing.listed +
-      ' · seven-day TVL change ' + d.missing.change + '. Fees and revenue are absent from the schema.</p></section></section>';
-  }
-
-  function audit() {
-    main.innerHTML = '<section class="body-page"><div class="eyebrow">Snapshot reconciliation</div><h1>Data audit</h1>' +
-      '<p class="subtitle">Review the evidence and inclusion decision for all ' + count(d.total) + ' records.</p><div class="audit-counts">' +
-      Object.entries(d.counts).map(([k,v]) => metric(v,k)).join('') + '</div><section class="panel tile"><div class="audit-search">' +
-      '<input type="search" id="audit-q" aria-label="Find a snapshot protocol" placeholder="Search a name or slug">' +
-      '<select id="audit-state" aria-label="Eligibility status">' + options(Object.keys(d.counts).sort(ordered),'All statuses') +
-      '</select></div><div id="audit-results"></div></section></section>';
-    drawAudit();
-  }
-  function drawAudit() {
-    const q = $('#audit-q').value.trim().toLowerCase(), state = $('#audit-state').value;
-    const list = d.ledger.filter(r => (!state || state===r.state) && (!q || (r.slug + ' ' + r.name).toLowerCase().includes(q)));
-    $('#audit-results').innerHTML = list.length ? '<div class="table-scroll"><table class="audit-table"><thead><tr><th>Protocol</th><th>Category</th><th>Status</th><th>Evidence</th></tr></thead><tbody>' +
-      list.slice(0,auditLimit).map(r => '<tr><td>' + (rowIdx.has(r.slug) ? '<a href="' + esc(cLink(r.slug)) + '">' + esc(r.name) + '</a>' : esc(r.name)) +
-      '</td><td>' + esc(r.category ?? 'Unclassified') + '</td><td>' + pill(r.state) + '</td><td>' + esc(r.note) + '</td></tr>').join('') +
-      '</tbody></table></div><div class="paging"><span>Showing ' + Math.min(auditLimit,list.length) + ' of ' + list.length + '</span>' +
-      (list.length > auditLimit ? btn('Show more','audit-more') : '') + '</div>' : '<p class="empty">No matching snapshot records.</p>';
+  function scenarioPanel(r) {
+    if (!scenarios.has(r.slug)) scenarios.set(r.slug, scenarioDefaults(r.plan.reviewMinutes));
+    const values = scenarios.get(r.slug), s = scenarioValue(r.value, values, r.plan.decision);
+    document.querySelectorAll('[data-input]').forEach(input => {
+      if (document.activeElement !== input) input.value = values[input.dataset.input] ?? '';
+    });
+    const fields = [
+      ['Fees', money(s.fees)], ['Cost of tied-up capital', money(s.capitalCost)], ['Total cost incl. time', money(s.cost)],
+      ['No reward', money(s.zeroReward)], ['Break-even share × allocation', s.breakEven == null ? '—' : s.breakEven.toPrecision(3) + '%'],
+      ['Gross reward', money(s.gross)], ['Net value', money(s.net)], ['Net / active hour', money(s.perHour)]
+    ];
+    document.querySelector('#scenario-results').innerHTML = `<p>${s.missing.length ? 'Insufficient assumptions. Check empty or invalid inputs.' : badge(s.decision)}</p>
+      <dl class="calc">${fields.map(([k,v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+      <p class="muted">Negative net or blocked scope → Skip. Missing evidence or zero net → Wait. Positive net with evidence → Research next.</p>`;
   }
 
   function compare() {
-    const rows = [...compared].map(s => rowIdx.get(s)).filter(Boolean);
-    main.innerHTML = '<section class="body-page"><div class="eyebrow">Side by side</div><h1>Compare protocols</h1>' +
-      '<p class="subtitle">Select up to four candidates on the rankings table to compare their assumptions.</p>' +
-      (rows.length ? '<div class="compare-grid">' + rows.map(r => '<section class="panel detail-tile"><div class="section-head"><h2><a href="' +
-        esc(cLink(r.slug)) + '">' + esc(r.name) + '</a></h2><button type="button" class="button quiet" data-dcompare="' + esc(r.slug) +
-        '">Remove</button></div><div class="tags">' + pill(r.confidence) + pill(r.risk) + pill(r.category ?? 'Unclassified','category') +
-        '</div><p>Conditional value <strong class="value mono">' + money(r.implied_value_usd) + '</strong> · ' + money(r.low) + ' to ' +
-        money(r.high) + '</p><p>TVL ' + money(r.tvl_usd) + ' · matching category peers ' + r.same_category_peers + '/10</p><p>' +
-        esc(r.eligibility) + '</p><p><b>Verify.</b> ' + esc(r.evidence) + '</p><p><b>First step.</b> ' + esc(r.farm_steps[0]) +
-        '</p></section>').join('') + '</div>' : '<div class="panel tile empty"><a href="#board">Choose candidates from the rankings.</a></div>') + '</section>';
-  }
-
-  function route(scroll = true) {
-    const hash = location.hash.slice(1) || 'board';
-    const [part, parameter] = hash.split('/');
-    const requested = new URLSearchParams(part.split('?')[1] ?? '');
-    view = part.split('?')[0];
-    const contexts = ['board','method','audit','compare','detail'];
-    if (!contexts.includes(view)) view='board';
-    for (const l of document.querySelectorAll('[data-nav]')) {
-      if (l.dataset.nav === (view==='detail' ? 'board' : view)) l.setAttribute('aria-current','page');
-      else l.removeAttribute('aria-current');
+    const [a,b] = [...selected].map(slug => bySlug.get(slug)).sort((x,y) => x.rank-y.rank);
+    main.innerHTML = '<h1>Compare protocols</h1>';
+    if (!a || !b) {
+      main.innerHTML += '<p>Select two protocols on Rankings.</p>';
+      return;
     }
-    $('#compare-count').textContent = compared.size ? ' (' + compared.size + ')' : '';
-    if (view==='detail') {
-      let slug = '';
-      try { slug=decodeURIComponent(parameter ?? ''); } catch {}
-      const row = rowIdx.get(slug);
-      if (row) detail(row);
-      else main.innerHTML='<section class="body-page"><h1>Protocol unavailable</h1><a href="#board">Back to rankings</a></section>';
-    } else if (view==='method') methodology();
-    else if (view==='audit') audit();
-    else if (view==='compare') compare();
-    else {
-      if (requested.has('category') && controls[0][2].includes(requested.get('category'))) f.cat = requested.get('category');
-      board();
+    const result = globalThis.RadarValuation.compareRanks(a,b);
+    const outcome = result.reversed ? `The order reverses near ${result.weight.toFixed(4)}×: ${result.values.map(money).join(' versus ')}.`
+      : `No reversal in this range. At 0×: ${result.zero.map(money).join(' versus ')}. At 2×: ${result.twice.map(money).join(' versus ')}.`;
+    main.innerHTML += `<div class="detail-grid">${[a,b].map(r => `<section class="panel inset"><h2><a href="${safe(r)}">${esc(r.name)}</a></h2>
+      <p class="value">#${r.rank} · ${money(r.value)}</p><p>TVL ${$(r.tvl_usd)} · Bootstrap ranks ${rankBand(r)}</p>
+      <p>TVL term ${r.terms.tvlTerm.toFixed(4)} log USD · Sector term ${r.terms.sector.toFixed(4)}</p>
+      <p>Without largest peer family: ${money(r.omitted.value)}</p></section>`).join('')}</div>
+      <section class="panel inset"><h2>Can the order reverse?</h2><p>${esc(a.name)} leads by ${money(a.value - b.value)}.
+      Recomputed with sector weight from 0× to 2×. ${outcome}</p></section>`;
+  }
+
+  function ledger() {
+    main.innerHTML = `<h1>Snapshot reconciliation</h1><p>${data.total} unique slugs · ${esc(data.source)}</p>
+      <div class="group-cards">${Object.entries(data.counts).map(([k,v]) =>
+        `<button data-state="${esc(k)}">${esc(k)} <b>${v}</b></button>`).join('')}</div>
+      <div class="panel inset"><label>Search ledger <input id="audit-q" value="${esc(auditQ)}"></label>
+      ${button('audit-reset','Clear')}<div id="audit-results"></div></div>`;
+    ledgerResults();
+  }
+
+  function ledgerResults() {
+    const rows = data.ledger.filter(l => (!auditGroup || l.state === auditGroup) &&
+      (l.name + ' ' + l.slug).toLowerCase().includes(auditQ.toLowerCase()));
+    document.querySelector('#audit-results').innerHTML = `<p role="status">${rows.length} matches ${esc(auditGroup)}</p>
+      <div class="table-scroll" tabindex="0"><table><thead><tr><th>Slug</th><th>State</th><th>Reason and flags</th></tr></thead><tbody>
+      ${rows.map(l => `<tr><td>${l.ranked ? `<a href="${safe(l)}">${esc(l.slug)}</a>` : esc(l.slug)}</td>
+        <td>${esc(l.state)}</td><td>${esc(l.reason)}<small>${esc(l.flags.join(' · '))}</small></td></tr>`).join('')}
+      </tbody></table></div>`;
+  }
+
+  function method() {
+    const v = data.validation, later = v.cohort;
+    const row = (name,r) => `<tr><th scope="row">${esc(name)}</th>${[r.n,r.med.toFixed(2),r.p80.toFixed(2),r.rmse.toFixed(2),
+      r.rho?.toFixed(2) ?? '—',pct(r.cover50),pct(r.cover80)].map(x => `<td>${x}</td>`).join('')}</tr>`;
+    main.innerHTML = `<h1>Valuation evidence</h1><section class="panel inset"><h2>Conditional market cap</h2>
+      <p>Fit: ${v.model.name}. Growth, tracking age and network breadth were tested. Age starts when DefiLlama began tracking.</p>
+      <p>${data.bootstrap.trials} family resamples (seed ${data.bootstrap.seed}). Value bands use cross-fitted log residuals.
+      Outcomes, allocation and eligibility are unknown.</p>
+      <p>Later tracking cohort ≥ ${later.cutoff} · earlier train ${later.train} · later test ${later.test} · missing ${later.missing}
+      · shared-family purge ${later.purged}. Cross-sectional transfer inside one snapshot.</p></section>
+      <section class="panel inset"><h2>Held-out comparison</h2><div class="table-scroll"><table><thead><tr>
+      ${['Model / test','n','Median ×','P80 ×','Log RMSE','Spearman','50% cover','80% cover'].map(c => `<th>${c}</th>`).join('')}
+      </tr></thead><tbody>${row('Nested selector · clean',v.selected)}${row('Later tracking cohort · ' + later.model,later.selected)}
+      ${row('Nested selector · broader priced cohort',data.broaderValidation.selected)}${v.metrics.map(r => row(r.name,r)).join('')}</tbody></table></div></section>`;
+  }
+  function current() {
+    const key = location.hash.slice(1);
+    if (key.startsWith('detail/')) {
+      try { return bySlug.get(decodeURIComponent(key.slice(7))); } catch { return undefined; }
     }
-    if (scroll) window.scrollTo(0,0);
+    return undefined;
+  }
+  function route() {
+    const slug = location.hash.slice(1), row = current();
+    if (row) detail(row);
+    else if (slug === 'audit') ledger();
+    else if (slug === 'method') method();
+    else if (slug === 'compare') compare();
+    else board();
+    const active = row ? '#board' : '#' + (['audit', 'method', 'compare'].includes(slug) ? slug : 'board');
+    document.querySelectorAll('nav a').forEach(a => a.getAttribute('href') === active ?
+      a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  }
+  const selectionCount = () => { document.querySelector('#compare-count').textContent = selected.size || ''; };
+  function csv() {
+    const cell = value => {
+      const text = String(value ?? '');
+      return '"' + (typeof value === 'string' && /^[=+\-@\t\r]/.test(text) ? "'" : '') + text.replaceAll('"', '""') + '"';
+    };
+    const keys = ['rank', 'slug', 'name', 'tvl_usd', 'change_7d', 'tracking_days', 'implied_value_usd'];
+    const lines = matching().map(r => [...keys.map(k => r[k]), r.rankBand.p10, r.rankBand.p90, r.plan.decision]);
+    const blob = new Blob([[keys.concat('rank_p10', 'rank_p90', 'decision'), ...lines]
+      .map(line => line.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url;
+    link.download = 'token-launch-radar.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 
-  function toggleCompare(slug) {
-    if (!rowIdx.has(slug)) return;
-    if (compared.has(slug)) compared.delete(slug);
-    else if (compared.size < 4) compared.add(slug);
-    $('#compare-count').textContent=compared.size?' (' + compared.size + ')':'';
-  }
-  function exportCsv() {
-    const cols = ['rank','slug','name','category','tvl_usd','implied_value_usd','low','high','confidence','risk','watch'];
-    const field = v => '"' + String(v ?? '').replace(/^[=+@\t\r-]/, x => "'" + x).replaceAll('"','""') + '"';
-    const csv = [cols.join(','), ...filtered().map(r => cols.map(k => field(r[k])).join(','))].join('\r\n');
-    const url=URL.createObjectURL(new Blob([csv], { type:'text/csv;charset=utf-8' }));
-    const link=document.createElement('a');
-    link.href=url; link.download='token-launch-radar.csv'; link.click();
-    setTimeout(() => URL.revokeObjectURL(url),500);
-  }
-
-  main.addEventListener('input', e => {
-    const input=e.target;
-    if (input.dataset.f && input.tagName !== 'SELECT') {
-      f[input.dataset.f]=input.value; page=0; draw();
-    } else if (input.id==='audit-q') { auditLimit=60; drawAudit(); }
+  main.addEventListener('input', event => {
+    const el = event.target;
+    if (el.dataset.filter) {
+      filters[el.dataset.filter] = el.type === 'checkbox' ? el.checked : el.value;
+      filters.page = 1;
+      results();
+    }
+    if (el.id === 'audit-q') { auditQ = el.value; ledgerResults(); }
+    if (el.dataset.input) {
+      const row = current();
+      scenarios.get(row.slug)[el.dataset.input] = el.value === '' ? null : el.valueAsNumber;
+      scenarioPanel(row);
+    }
   });
-  main.addEventListener('change', e => {
-    const input=e.target;
-    if (input.dataset.f && input.tagName==='SELECT') { f[input.dataset.f]=input.value; page=0; draw(); }
-    if (input.dataset.compare) { toggleCompare(input.dataset.compare); draw(); }
-    if (input.id==='audit-state') { auditLimit=60; drawAudit(); }
+  main.addEventListener('change', event => {
+    const el = event.target;
+    if (el.dataset.compare) {
+      if (el.checked && selected.size < 2) selected.add(el.dataset.compare);
+      else selected.delete(el.dataset.compare);
+      selectionCount();
+      document.querySelectorAll('[data-compare]').forEach(box => { box.disabled = selected.size >= 2 && !box.checked; });
+    }
+    if (el.id === 'board-order') {
+      filters.sort = el.value;
+      filters.direction = el.value === 'scenario' ? -1 : 1;
+      filters.page = 1;
+      results();
+    }
   });
-  main.addEventListener('click', e => {
-    const b=e.target.closest('button');
-    if (!b || b.disabled) return;
-    const { action, sort, save, clear, dcompare }=b.dataset;
+  main.addEventListener('click', event => {
+    const item = event.target.closest('button');
+    if (!item) return;
+    const { action, sort, save, state } = item.dataset;
     if (sort) {
-      down=key===sort?!down:['tvl_usd','implied_value_usd','low'].includes(sort);
-      key=sort; page=0; draw();
-      main.querySelector('[data-sort="'+sort+'"]')?.focus();
-    } else if (save && rowIdx.has(save)) {
-      if (saved.has(save)) saved.delete(save); else saved.add(save);
-      try { localStorage.setItem('radar.saved.v1',JSON.stringify([...saved])); } catch {}
-      if (view==='board') draw(); else route(false);
-    } else if (clear) {
-      f[clear]=''; page=0;
-      const control=main.querySelector('[data-f="'+clear+'"]');
-      if (control) control.value='';
-      draw();
-    } else if (dcompare) { toggleCompare(dcompare); route(false); }
-    else if (action==='reset') { Object.assign(f,defaults); key='rank'; down=false; page=0; board(); }
-    else if (action==='watch' || action==='saved') { f.scope=f.scope===action?'':action; page=0; draw(); }
-    else if (action==='csv') exportCsv();
-    else if (action==='prev' || action==='next') { page += action==='next'?1:-1; draw(); $('.board').scrollIntoView(); }
-    else if (action==='audit-more') { auditLimit+=60; drawAudit(); }
+      filters.direction = filters.sort === sort ? -filters.direction : ['tvl', 'value', 'change', 'age'].includes(sort) ? -1 : 1;
+      filters.sort = sort;
+      filters.page = 1;
+      results();
+      document.querySelector('[data-sort="' + sort + '"]').focus();
+    }
+    if (save) {
+      if (saved.has(save)) saved.delete(save);
+      else saved.add(save);
+      try { localStorage.setItem('token-radar-saved-v2', JSON.stringify([...saved])); } catch { /* In-memory state still works. */ }
+      if (filters.saved) results();
+      else {
+        item.setAttribute('aria-pressed', String(saved.has(save)));
+        item.textContent = saved.has(save) ? '★' : '☆';
+      }
+    }
+    if (state) { auditGroup = auditGroup === state ? '' : state; ledgerResults(); }
+    if (action === 'reset') { filters = fresh(); board(); document.querySelector('#q').focus(); }
+    if (action === 'csv') csv();
+    if (action === 'next' || action === 'prev') {
+      filters.page += action === 'next' ? 1 : -1;
+      results();
+      const replacement = document.querySelector('[data-action="' + action + '"]:not(:disabled)');
+      (replacement ?? document.querySelector('.table-scroll')).focus();
+    }
+    if (action === 'audit-reset') { auditQ = ''; auditGroup = ''; ledger(); document.querySelector('#audit-q').focus(); }
+    if (action === 'scenario-reset') {
+      const row = current();
+      scenarios.set(row.slug, scenarioDefaults(row.plan.reviewMinutes));
+      scenarioPanel(row);
+    }
   });
-  addEventListener('hashchange', () => route());
-  route();
+  window.addEventListener('hashchange', () => { if (data && location.hash !== '#main') { route(); main.focus({preventScroll: true}); window.scrollTo(0, 0); } });
+  setTimeout(() => {
+    try {
+      const { raw, expected } = globalThis.RADAR_INPUT;
+      const computed = globalThis.TokenRadar.runRadar(raw);
+      const review = globalThis.TokenRadar.verifyProjection(computed, expected);
+      if (!review.ok) throw new Error(review.differences.slice(0, 6).join(' · '));
+      data = computed;
+      bySlug = new Map(data.rows.map(r => [r.slug, r]));
+      status.textContent = '✓ Recomputed · board matched';
+      status.className = 'positive';
+      route();
+    } catch (error) {
+      status.textContent = 'Verification failed';
+      status.className = 'negative';
+      main.innerHTML = '<h1>Snapshot mismatch</h1><p>' + esc(error.message) + '</p>';
+    }
+  }, 0);
 })();
