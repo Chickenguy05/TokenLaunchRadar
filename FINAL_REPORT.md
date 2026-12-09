@@ -24,6 +24,7 @@ The dashboard source totals 39,725 bytes. The 499,931-byte dossier is well below
 
 - Local code, output, screenshots, reproducibility and published artifact constraints are complete.
 - The public kit deliberately omits its scorer/reference directory. Its local grading command confirms that full grading runs server-side. No leaderboard score or success at intake is claimed.
+- Official local intake check passed the competition window, repository snapshot, MIT license, root entrypoint and dossier size. Its remaining reported failure was transcripts_present because no transcript bundle was passed.
 - A native local Codex rollout was detected. The transcript gate has not been run on a shareable bundle. Agree the disclosure scope and authentic log redaction with the entrant first. Private system instructions are excluded and a permissible official gap can be declared if appropriate.
 - The proposed route is a new public GitHub repository owned by the entrant. Fill in the three live badges and required GitHub About fields after identifying it. The submission, publication/signature, linked Solana wallet and authorized transcript sharing are pending. No repository has been published, no wallet created, and no submission slot consumed.
 - The local review ZIP is a handoff for inspection. It is not a keypair-bound official git source bundle and contains no transcript or account data.
